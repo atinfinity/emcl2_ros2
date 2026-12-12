@@ -17,10 +17,12 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <vector>
 
@@ -387,6 +389,158 @@ TEST(MclTest, initializeAcceptsSemiDefiniteCovariance)
 // paths intensively. They act as functional tests in a normal build and as
 // leak checks when built with -DENABLE_SANITIZER=ON (AddressSanitizer with
 // LeakSanitizer).
+
+namespace
+{
+class ResamplingExposedPf : public emcl2::ExpResetMcl2
+{
+public:
+  using emcl2::ExpResetMcl2::ExpResetMcl2;
+  using emcl2::ExpResetMcl2::resampling;
+};
+
+// Particles spread in front of the wall at x = 1.0 [m] so that the likelihoods differ.
+std::shared_ptr<emcl2::ExpResetMcl2> makeSpreadPf(int n, bool reset_weight, double k)
+{
+  auto om = std::make_shared<emcl2::OdomModel>(0.1, 0.1, 0.1, 0.1);
+  // No expansion reset: the weights only change through the likelihood and resampling.
+  auto pf = std::make_shared<emcl2::ExpResetMcl2>(
+    emcl2::Pose(0.5, 2.0, 0.0), n, makeScan(), om, makeWallGrid(), 0.0, 0.05, 0.2, 0.5, 0.1,
+    false, false);
+  pf->setResetWeightAfterResampling(reset_weight);
+  pf->setLikelihoodExponent(k);
+  for (int i = 0; i < n; i++) {
+    pf->particles_[i].p_.x_ = 0.3 + 0.015 * i;
+  }
+  auto msg = std::make_shared<sensor_msgs::msg::LaserScan>();
+  msg->angle_min = -0.2;
+  msg->angle_max = 0.2;
+  msg->angle_increment = 0.01;
+  msg->ranges.assign(41, 0.5);
+  pf->setScan(msg);
+  return pf;
+}
+
+double maxWeightDeviation(const emcl2::ExpResetMcl2 & pf)
+{
+  double dev = 0.0;
+  for (const auto & p : pf.particles_) {
+    dev = std::max(dev, std::abs(p.w_ - 1.0 / pf.particles_.size()));
+  }
+  return dev;
+}
+}  // namespace
+
+TEST(MclTest, resamplingResetsWeightsToUniform)
+{
+  const int n = 20;
+  auto map = std::make_shared<emcl2::LikelihoodFieldMap>(makeMap(10, 10, 0.1), 0.2);
+  auto om = std::make_shared<emcl2::OdomModel>(0.1, 0.1, 0.1, 0.1);
+  ResamplingExposedPf pf(
+    emcl2::Pose(0.5, 0.5, 0.0), n, makeScan(), om, map, 0.5, 0.1, 0.2, 0.1, 0.1, false, true);
+  pf.setResetWeightAfterResampling(true);
+  for (int i = 0; i < n; i++) {
+    pf.particles_[i].w_ = (i + 1.0) * 2.0 / (n * (n + 1.0));
+  }
+
+  pf.resampling();
+
+  for (const auto & p : pf.particles_) {
+    EXPECT_DOUBLE_EQ(p.w_, 1.0 / n);
+  }
+}
+
+TEST(MclTest, resamplingKeepsWeightsByDefault)
+{
+  const int n = 20;
+  auto map = std::make_shared<emcl2::LikelihoodFieldMap>(makeMap(10, 10, 0.1), 0.2);
+  auto om = std::make_shared<emcl2::OdomModel>(0.1, 0.1, 0.1, 0.1);
+  ResamplingExposedPf pf(
+    emcl2::Pose(0.5, 0.5, 0.0), n, makeScan(), om, map, 0.5, 0.1, 0.2, 0.1, 0.1, false, true);
+  for (int i = 0; i < n; i++) {
+    pf.particles_[i].w_ = (i + 1.0) * 2.0 / (n * (n + 1.0));
+  }
+
+  pf.resampling();
+
+  EXPECT_GT(maxWeightDeviation(pf), 1e-3);
+}
+
+TEST(MclTest, sensorUpdateLeavesUniformWeightsAfterResampling)
+{
+  const int n = 20;
+  auto pf = makeSpreadPf(n, true, 1.0);
+
+  pf->sensorUpdate(0.0, 0.0, 0.0, false);
+
+  for (const auto & p : pf->particles_) {
+    EXPECT_NEAR(p.w_, 1.0 / n, 1e-12);
+  }
+}
+
+TEST(MclTest, sensorUpdateKeepsNonUniformWeightsByDefault)
+{
+  const int n = 20;
+  auto pf = makeSpreadPf(n, false, 1.0);
+
+  pf->sensorUpdate(0.0, 0.0, 0.0, false);
+
+  EXPECT_GT(maxWeightDeviation(*pf), 1e-3);
+}
+
+TEST(MclTest, largeLikelihoodExponentStillResamples)
+{
+  const int n = 20;
+  auto base = makeSpreadPf(n, true, 1.0);
+  // Large enough that the raw L^k overflows to inf without the L_max normalization.
+  auto sharp = makeSpreadPf(n, true, 100.0);
+
+  base->sensorUpdate(0.0, 0.0, 0.0, false);
+  sharp->sensorUpdate(0.0, 0.0, 0.0, false);
+
+  // Falling into resetWeight() would leave every particle where it was (all x distinct).
+  auto distinct = [](const emcl2::ExpResetMcl2 & pf) {
+      std::set<double> xs;
+      for (const auto & p : pf.particles_) {
+        xs.insert(p.p_.x_);
+      }
+      return xs.size();
+    };
+  EXPECT_LT(distinct(*sharp), static_cast<size_t>(n));
+  EXPECT_LE(distinct(*sharp), distinct(*base));
+  EXPECT_LT(maxWeightDeviation(*sharp), 1e-12);
+
+  // Without the weight reset the weights left by sensorUpdate stay visible.
+  auto kept = makeSpreadPf(n, false, 100.0);
+  kept->sensorUpdate(0.0, 0.0, 0.0, false);
+  for (const auto & p : kept->particles_) {
+    EXPECT_TRUE(std::isfinite(p.w_));
+  }
+}
+
+namespace
+{
+class ExponentExposedPf : public emcl2::ExpResetMcl2
+{
+public:
+  using emcl2::ExpResetMcl2::ExpResetMcl2;
+  double exponent() const {return likelihood_exponent_;}
+};
+}  // namespace
+
+TEST(MclTest, nonPositiveOrNanLikelihoodExponentFallsBackToOne)
+{
+  auto om = std::make_shared<emcl2::OdomModel>(0.1, 0.1, 0.1, 0.1);
+  ExponentExposedPf pf(
+    emcl2::Pose(0.5, 2.0, 0.0), 5, makeScan(), om, makeWallGrid(), 0.0, 0.05, 0.2, 0.5, 0.1,
+    false, false);
+  for (double k : {0.0, -2.0, std::numeric_limits<double>::quiet_NaN()}) {
+    pf.setLikelihoodExponent(3.0);
+    ASSERT_EQ(pf.exponent(), 3.0);
+    pf.setLikelihoodExponent(k);
+    EXPECT_EQ(pf.exponent(), 1.0);
+  }
+}
 
 TEST(MemoryLifecycleTest, likelihoodFieldMapConstructDestroyLoop)
 {

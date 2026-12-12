@@ -79,6 +79,15 @@ public:
   // space) are still detected.
   void setPhantomRobustness(bool v) {phantom_robust_ = v;}
 
+  // When true, every particle weight is reset to 1/N right after resampling, so
+  // the posterior is carried by the particle density only (not counted twice by
+  // density and weight).
+  void setResetWeightAfterResampling(bool v) {reset_weight_after_resampling_ = v;}
+
+  // Each particle weight is multiplied by (L_i / L_max)^k in the sensor update.
+  // k = 1 keeps the plain likelihood. Non-positive values fall back to 1.
+  void setLikelihoodExponent(double k);
+
   void simpleReset(void);
   void clearProcessedScan(void) {processed_seq_ = -1;}
 
@@ -101,6 +110,8 @@ protected:
 
   bool estimate_largest_cluster_ = false;
   bool phantom_robust_ = false;
+  bool reset_weight_after_resampling_ = false;
+  double likelihood_exponent_ = 1.0;
   // Collect the particles belonging to the densest spatial cluster.
   void largestClusterParticles(std::vector<const Particle *> & out);
 
