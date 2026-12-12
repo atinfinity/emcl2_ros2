@@ -29,7 +29,11 @@ standard library (urllib, zipfile), so it needs no extra tooling. Informational:
 a missing baseline shows as n/a and never fails the job.
 
 Usage: post_localization_eval.py "Label=/path/to/output_dir" [...]
-  Each result dir holds ape_stats.txt / motion_stats.txt / trajectory_map.png /
+           [--mismatch "Label=/path/to/output_dir" ...]
+  Positional args are tracking runs. Each --mismatch run (map/world mismatch,
+  driven on the arcs path) gets its own table after the tracking one and its
+  section after the tracking sections. Each result dir holds ape_stats.txt /
+  motion_stats.txt / trajectory_map.png /
   ape_plot_raw.png. With no args it falls back to a single unlabelled section
   from the OUTPUT_DIR env var.
 
@@ -171,7 +175,7 @@ def download_zip(url, token):
         return resp.read()
 
 
-def fetch_baseline(repo, token, branch, skip_run=''):
+def fetch_baseline(repo, token, branch, skip_run='', shapes=('full', 'arcs', 'spin')):
     """Return ({shape: {'trans': stats, 'rot': stats}}, run_url) from the latest jazzy run."""
     try:
         st, runs = api(
@@ -195,7 +199,7 @@ def fetch_baseline(repo, token, branch, skip_run=''):
             zf = zipfile.ZipFile(io.BytesIO(download_zip(art['archive_download_url'], token)))
             names = zf.namelist()
             result = {}
-            for shape in ('full', 'arcs', 'spin'):
+            for shape in shapes:
                 entry = {}
                 for kind, fname in (('trans', 'ape_stats.txt'), ('rot', 'ape_rot_stats.txt')):
                     suffix = f'localization_eval_{shape}/{fname}'
@@ -257,16 +261,29 @@ def main():
     branch = os.environ.get('BASELINE_BRANCH', 'jazzy')
 
     # "Label=dir" pairs; fall back to a single unlabelled OUTPUT_DIR section.
-    runs = []
-    for arg in sys.argv[1:]:
+    runs, mismatch = [], []
+    args = sys.argv[1:]
+    while args:
+        arg = args.pop(0)
+        target = runs
+        if arg == '--mismatch':
+            if not args:
+                sys.exit('--mismatch needs a "Label=dir" argument')
+            arg, target = args.pop(0), mismatch
+        elif arg.startswith('--mismatch='):
+            arg, target = arg.split('=', 1)[1], mismatch
         label, _, path = arg.partition('=')
-        runs.append((label.strip(), path.strip()))
-    if not runs:
+        target.append((label.strip(), path.strip()))
+    if not runs and not mismatch:
         runs = [('', os.environ['OUTPUT_DIR'])]
 
     baseline, base_url = {}, ''
     if token and repo:
-        baseline, base_url = fetch_baseline(repo, token, branch, run_id)
+        shapes = []
+        for _, out in runs + mismatch:
+            if shape_of(out) not in shapes:
+                shapes.append(shape_of(out))
+        baseline, base_url = fetch_baseline(repo, token, branch, run_id, shapes)
     else:
         print('baseline unavailable: GITHUB_TOKEN/GITHUB_REPOSITORY not set', file=sys.stderr)
 
@@ -277,6 +294,12 @@ def main():
         + (f' ([run]({base_url}))' if base_url else '')
         + '; delta = this run \u2212 jazzy. Single run; spread not yet characterised.\n\n'
         + ape_table(runs, baseline) + '\n')
+    if mismatch:
+        table += (
+            '### Map/world mismatch (arcs path)\n\n'
+            'Case = where the same three boxes are placed (world only or map only); '
+            'the arcs row above is the matched-map reference.\n\n'
+            + ape_table(mismatch, baseline) + '\n')
 
     summary = os.environ.get('GITHUB_STEP_SUMMARY')
     if summary:
@@ -287,7 +310,7 @@ def main():
         print(table)
         return
 
-    blocks = ''.join(section(repo, token, pr, label, out) for label, out in runs)
+    blocks = ''.join(section(repo, token, pr, label, out) for label, out in runs + mismatch)
     body = (
         f'{MARKER}\n'
         f'{heading}'
