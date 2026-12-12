@@ -34,7 +34,8 @@ REC = rec.MARKER
 class FakeApi:
     """In-memory issue comments behind the same signature as the scripts' api()."""
 
-    def __init__(self, bodies=()):
+    def __init__(self, bodies=(), page_size=100):
+        self.page_size = page_size
         self.comments = []
         self.next_id = 1
         self.calls = []
@@ -43,8 +44,10 @@ class FakeApi:
         for b in bodies:
             self.add(b)
 
-    def add(self, body):
-        self.comments.append({'id': self.next_id, 'body': body})
+    def add(self, body, bot=True):
+        user = ({'login': 'github-actions[bot]', 'type': 'Bot'} if bot
+                else {'login': 'alice', 'type': 'User'})
+        self.comments.append({'id': self.next_id, 'body': body, 'user': user})
         self.next_id += 1
         return self.next_id - 1
 
@@ -55,7 +58,7 @@ class FakeApi:
     def count(self, method):
         return sum(1 for m, _ in self.calls if m == method)
 
-    def __call__(self, method, path, token, payload=None):
+    def __call__(self, method, path, token, payload=None, headers=None):
         self.calls.append((method, path))
         if self.fail.get(method, 0) > 0:
             self.fail[method] -= 1
@@ -65,7 +68,12 @@ class FakeApi:
             if self.hook:
                 hook, self.hook = self.hook, None
                 hook()
-            return 200, snapshot
+            page = int(path.split('&page=')[1]) if '&page=' in path else 1
+            lo = (page - 1) * self.page_size
+            if headers is not None and lo + self.page_size < len(snapshot):
+                nxt = f'https://api.github.com/x/comments?per_page=100&page={page + 1}'
+                headers['Link'] = f'<{nxt}>; rel="next", <{nxt}>; rel="last"'
+            return 200, snapshot[lo:lo + self.page_size]
         if method == 'POST':
             return 201, {'id': self.add(payload['body'])}
         cid = int(path.rsplit('/', 1)[1])
@@ -132,7 +140,7 @@ class RecoveryOrderTest(unittest.TestCase):
         for run in (run_rec, run_ape):
             fake = FakeApi()
             fake.fail['GET'] = 1
-            self.assertNotEqual(run(fake), 0)
+            self.assertEqual(run(fake), 0)
             self.assertEqual(fake.count('POST'), 0)
             self.assertEqual(fake.comments, [])
 
@@ -156,6 +164,42 @@ class RecoveryOrderTest(unittest.TestCase):
         self.assertEqual(len(fake.comments), 3)
         self.assertEqual(run_rec(fake), 0)
         self.assertEqual(fake.layout(), [(1, 'A'), (2, 'R')])
+
+    def test_human_comments_with_marker_are_ignored(self):
+        for run in (run_rec, run_ape):
+            fake = FakeApi()
+            fake.add(f'{APE}\nquoted', bot=False)
+            fake.add(f'{REC}\nquoted', bot=False)
+            fake.add(f'see\n{APE}\n{REC}', bot=False)
+            before = [dict(c) for c in fake.comments]
+            self.assertEqual(run(fake), 0)
+            self.assertEqual(fake.count('DELETE'), 0)
+            self.assertEqual(fake.comments[:3], before)
+            self.assertEqual(fake.count('PATCH'), 0)
+        # the human APE comment does not count as the APE comment for ordering
+        fake = FakeApi()
+        fake.add(f'{APE}\nquoted', bot=False)
+        self.assertEqual(run_rec(fake), 0)
+        self.assertIn('Pending', fake.comments[1]['body'])
+
+    def test_marker_must_start_the_body(self):
+        fake = FakeApi([f'quote: {APE}', f'{APE}\nreal'])
+        self.assertEqual(run_ape(fake), 0)
+        self.assertEqual(fake.comments[0]['body'], f'quote: {APE}')
+        self.assertEqual(fake.count('POST'), 0)
+
+    def test_marker_on_second_page_is_found(self):
+        for run in (run_rec, run_ape):
+            fake = FakeApi(page_size=2)
+            for _ in range(3):
+                fake.add('chatter', bot=False)
+            fake.add(f'{APE}\nold')
+            fake.add(f'{REC}\nold')
+            self.assertEqual(run(fake), 0)
+            self.assertEqual(fake.count('POST'), 0)
+            self.assertEqual(fake.count('DELETE'), 0)
+            self.assertEqual(fake.count('PATCH'), 1)
+            self.assertGreater(fake.count('GET'), 1)
 
     def test_concurrent_runs_converge(self):
         fake = FakeApi()

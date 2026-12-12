@@ -34,6 +34,7 @@ import base64
 import glob
 import json
 import os
+import re
 import statistics
 import sys
 import urllib.error
@@ -51,7 +52,7 @@ PLACEHOLDER = (
 )
 
 
-def api(method, path, token, payload=None):
+def api(method, path, token, payload=None, headers=None):
     url = path if path.startswith('http') else API + path
     data = json.dumps(payload).encode() if payload is not None else None
     req = urllib.request.Request(url, data=data, method=method)
@@ -61,6 +62,8 @@ def api(method, path, token, payload=None):
     try:
         with urllib.request.urlopen(req) as resp:
             body = resp.read()
+            if headers is not None:
+                headers.update(resp.headers.items())
             return resp.status, (json.loads(body) if body else {})
     except urllib.error.HTTPError as e:
         return e.code, (json.loads(e.read() or b'{}'))
@@ -146,6 +149,39 @@ def row(label, a):
     return f'| {label} | {a["n"]} | {a["converged"]}/{a["n"]} ({rate:.0f}%) | {ttc} | {fin} |'
 
 
+def _is_bot_comment(c, marker):
+    """Return True for a comment written by the Actions bot that starts with marker."""
+    user = c.get('user')
+    return (isinstance(user, dict)
+            and user.get('type') == 'Bot'
+            and user.get('login') == 'github-actions[bot]'
+            and (c.get('body') or '').startswith(marker))
+
+
+def _next_link(link):
+    """Return the rel="next" URL of a Link header, or None."""
+    for part in (link or '').split(','):
+        m = re.match(r'\s*<([^>]*)>\s*;\s*rel="next"', part)
+        if m:
+            return m.group(1)
+    return None
+
+
+def list_comments(base, pr, token):
+    """Return every comment of the PR (following pagination), or None on failure."""
+    url = f'{base}/{pr}/comments?per_page=100'
+    comments = []
+    while url:
+        headers = {}
+        status, page = api('GET', url, token, headers=headers)
+        if status != 200 or not isinstance(page, list):
+            print(f'listing comments failed ({status})', file=sys.stderr)
+            return None
+        comments += [c for c in page if isinstance(c, dict) and 'id' in c]
+        url = _next_link(headers.get('Link'))
+    return comments
+
+
 def _ok(status):
     return 200 <= status < 300
 
@@ -154,20 +190,19 @@ def post_sticky_below(repo, pr, token, body):
     """
     Post/update the recovery comment so that it sits below the APE comment.
 
-    Returns 0 on success, 1 if the order could not be guaranteed (nothing is
-    written, or the write failed). If no APE comment exists yet, a pending
+    Returns 0 on success or when the comments cannot be listed (nothing is
+    posted then), 1 if a write failed. If no APE comment exists yet, a pending
     placeholder carrying the APE marker is created first; the APE job later
     overwrites it in place, so the APE comment always has the smaller id.
     """
     base = f'/repos/{repo}/issues'
-    status, comments = api('GET', f'{base}/{pr}/comments?per_page=100', token)
-    if status != 200 or not isinstance(comments, list):
-        print(f'listing comments failed ({status})', file=sys.stderr)
-        return 1
-    comments = [c for c in comments if isinstance(c, dict) and 'id' in c]
+    comments = list_comments(base, pr, token)
+    if comments is None:
+        print('::warning::could not list the PR comments; skipping the recovery comment')
+        return 0
 
     def with_marker(marker):
-        return sorted((c for c in comments if marker in (c.get('body') or '')),
+        return sorted((c for c in comments if _is_bot_comment(c, marker)),
                       key=lambda c: c['id'])
 
     apes = with_marker(APE_MARKER)
