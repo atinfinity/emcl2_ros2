@@ -17,7 +17,9 @@
 
 #include "emcl2/Particle.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <random>
 #include <vector>
 
@@ -63,21 +65,22 @@ bool Particle::wallConflict(
 
   static thread_local std::mt19937 rng {std::random_device{}()};
   std::vector<int> order;
+  for (size_t i = 0; i < scan.ranges_.size(); i += scan.scan_increment_) {
+    order.push_back(i);
+  }
   if (rng() % 2) {
-    for (size_t i = 0; i < scan.ranges_.size(); i += scan.scan_increment_) {
-      order.push_back(i);
-    }
-  } else {
-    for (int i = scan.ranges_.size() - 1; i >= 0; i -= scan.scan_increment_) {
-      order.push_back(i);
-    }
+    std::reverse(order.begin(), order.end());
   }
 
-  int hit_counter = 0;
+  // Index of the first beam of the current run of consecutive penetrating
+  // samples (-1 when no run is open). The run's width is the angle between its
+  // two end beams, so it does not depend on scan_increment_.
+  int first_hit_index = -1;
   double hit_lx1 = 0.0, hit_ly1 = 0.0, r1 = 0.0;
   uint16_t a1 = 0;
   for (int i : order) {
     if (!scan.valid(scan.ranges_[i])) {
+      first_hit_index = -1;
       continue;
     }
 
@@ -86,19 +89,20 @@ bool Particle::wallConflict(
 
     double hit_lx = 0.0, hit_ly = 0.0;
     if (isPenetrating(lidar_x, lidar_y, range, a, map, hit_lx, hit_ly, endpoint_check)) {
-      if (hit_counter == 0) {
+      if (first_hit_index < 0) {
+        first_hit_index = i;
         hit_lx1 = hit_lx;
         hit_ly1 = hit_ly;
         r1 = range;
         a1 = a;
       }
-
-      hit_counter++;
     } else {
-      hit_counter = 0;
+      first_hit_index = -1;
     }
 
-    if (hit_counter * scan.angle_increment_ >= threshold) {
+    if (first_hit_index >= 0 &&
+      std::abs(i - first_hit_index) * scan.angle_increment_ >= threshold)
+    {
       if (replace) {
         sensorReset(
                                   lidar_x, lidar_y, r1, a1, hit_lx1, hit_ly1, range, a, hit_lx,

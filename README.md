@@ -56,7 +56,7 @@ emcl2 localizing a TurtleBot3 driven by Nav2 through the `tb3_sandbox` world in 
 This node calculates the alpha value with a different algorithm than `emcl_node` in [ryuichiueda/emcl](https://github.com/ryuichiueda/emcl). This node counts the particles that make lasers penetrate occupancy cells. Specifically, this node chooses some particles at a rate of `extraction_rate` and checks each of them with the following procedure:
 
 * maps a set of laser scan on the occupancy grid map based on the pose of the particle
-* judges the pose of the particle as wrong if all of lasers in a `range_threshold`[rad] range penatrate occupancy grids
+* judges the pose of the particle as wrong if consecutive sampled lasers (every `scan_increment`-th beam, with no invalid or non-penetrating sampled beam in between) penetrate occupancy grids over an angular span of at least `range_threshold`[rad], measured between the first and last beam of the run
 
 If the rate of the wrong particles is greater than `alpha_threshold`, the node invokes a reset. 
 
@@ -114,7 +114,7 @@ This node also has a sensor resetting algorithm. When `sensor_reset` is true, a 
 | `expansion_radius_position`    | `double`  | 0.1 [m]    | maximum change of the position on the xy-plane when the reset replaces a particle |
 | `expansion_radius_orientation` | `double`  | 0.2 [rad]  | maximum change of the yaw angle when the reset replaces a particle |
 | `extraction_rate`              | `double`  | 0.1        | rate of particles that are checked by the node                     |
-| `range_threshold`              | `double`  | 0.3 [rad]  | threshold of the range of lasers                                   |
+| `range_threshold`              | `double`  | 0.3 [rad]  | threshold of the angular span of consecutive penetrating lasers    |
 | `sensor_reset`                 | `bool`    | true       | flag for sensor resettings                                         |
 | `enable_expansion_resetting`   | `bool`    | true       | flag to enable/disable expansion resetting; when set to false, the expansion reset is skipped even if alpha falls below alpha_threshold |
 

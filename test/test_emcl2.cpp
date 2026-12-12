@@ -27,6 +27,7 @@
 #include "emcl2/ExpResetMcl2.hpp"
 #include "emcl2/LikelihoodFieldMap.hpp"
 #include "emcl2/OdomModel.hpp"
+#include "emcl2/Particle.hpp"
 #include "emcl2/Pose.hpp"
 #include "emcl2/Scan.hpp"
 
@@ -61,6 +62,33 @@ std::shared_ptr<emcl2::ExpResetMcl2> makePf(int num, const emcl2::Pose & init_po
   auto om = std::make_shared<emcl2::OdomModel>(0.1, 0.1, 0.1, 0.1);
   return std::make_shared<emcl2::ExpResetMcl2>(
     init_pose, num, makeScan(), om, map, 0.5, 0.1, 0.2, 0.1, 0.1, false, true);
+}
+
+// A vertical wall 0.1 m thick at x = 1.0 [m] on a 5 m x 5 m map.
+std::shared_ptr<emcl2::LikelihoodFieldMap> makeWallGrid(void)
+{
+  auto grid = makeMap(100, 100, 0.05);
+  for (int y = 0; y < 100; y++) {
+    grid.data[y * 100 + 20] = 100;
+    grid.data[y * 100 + 21] = 100;
+  }
+  return std::make_shared<emcl2::LikelihoodFieldMap>(grid, 0.2);
+}
+
+// 42 beams over 0.41 rad, all passing through the wall of makeWallGrid()
+// when seen from (0.5, 2.0, 0.0).
+emcl2::Scan makeScanThroughWall(int scan_increment)
+{
+  emcl2::Scan scan = makeScan();
+  scan.scan_increment_ = scan_increment;
+  scan.angle_min_ = -0.2;
+  scan.angle_increment_ = 0.01;
+  scan.ranges_.assign(42, 3.0);
+  for (size_t i = 0; i < scan.ranges_.size(); i++) {
+    scan.directions_16bit_.push_back(
+      emcl2::Pose::get16bitRepresentation(scan.angle_min_ + i * scan.angle_increment_));
+  }
+  return scan;
 }
 
 }  // namespace
@@ -277,5 +305,46 @@ TEST(MclTest, simpleResetScattersParticlesInsideMap)
     EXPECT_GE(p.p_.y_, 0.0);
     EXPECT_LE(p.p_.y_, 1.0);
     EXPECT_DOUBLE_EQ(p.w_, 0.1);
+  }
+}
+
+TEST(ParticleTest, wallConflictUsesTheActualAngularSpanAtEachStride)
+{
+  auto pf = makePf(1, emcl2::Pose(0.5, 2.0, 0.0));  // fills the shared sin/cos tables
+  auto map = makeWallGrid();
+  for (int stride : {1, 4}) {
+    auto scan = makeScanThroughWall(stride);
+    emcl2::Particle p(0.5, 2.0, 0.0, 1.0);
+    // random scan order: repeat to visit both
+    for (int n = 0; n < 16; n++) {
+      EXPECT_TRUE(p.wallConflict(map.get(), scan, 0.3, false)) << "stride " << stride;
+      EXPECT_FALSE(p.wallConflict(map.get(), scan, 0.45, false)) << "stride " << stride;
+    }
+  }
+}
+
+TEST(ParticleTest, invalidSampleBreaksAContinuousWallConflict)
+{
+  auto pf = makePf(1, emcl2::Pose(0.5, 2.0, 0.0));  // fills the shared sin/cos tables
+  auto map = makeWallGrid();
+  for (int stride : {1, 4}) {
+    auto scan = makeScanThroughWall(stride);
+    scan.ranges_[20] = NAN;
+    emcl2::Particle p(0.5, 2.0, 0.0, 1.0);
+    for (int n = 0; n < 16; n++) {
+      EXPECT_FALSE(p.wallConflict(map.get(), scan, 0.3, false)) << "stride " << stride;
+    }
+  }
+}
+
+TEST(ParticleTest, bothScanOrdersSampleTheSameBeams)
+{
+  auto pf = makePf(1, emcl2::Pose(0.5, 2.0, 0.0));  // fills the shared sin/cos tables
+  auto map = makeWallGrid();
+  auto scan = makeScanThroughWall(4);
+  scan.ranges_[21] = 0.3;  // valid but short of the wall; not a sampled index
+  emcl2::Particle p(0.5, 2.0, 0.0, 1.0);
+  for (int n = 0; n < 64; n++) {
+    EXPECT_TRUE(p.wallConflict(map.get(), scan, 0.3, false));
   }
 }
