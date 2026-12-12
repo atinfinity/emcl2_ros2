@@ -43,6 +43,8 @@ jobs:
           colcon test
           colcon test-result --verbose
         shell: bash
+      - name: Test CI comment scripts
+        run: python3 -m unittest discover -s test -p 'test_post_eval_comments.py'
       - name: Composition smoke test
         run: |
           cd /root/ros2_ws

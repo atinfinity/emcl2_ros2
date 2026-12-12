@@ -60,7 +60,7 @@ ARTIFACT_NAME = 'localization-eval'
 WORKFLOW_FILE = 'test.yml'
 
 
-def api(method, path, token, payload=None):
+def api(method, path, token, payload=None, headers=None):
     url = path if path.startswith('http') else API + path
     data = json.dumps(payload).encode() if payload is not None else None
     req = urllib.request.Request(url, data=data, method=method)
@@ -70,6 +70,8 @@ def api(method, path, token, payload=None):
     try:
         with urllib.request.urlopen(req) as resp:
             body = resp.read()
+            if headers is not None:
+                headers.update(resp.headers.items())
             return resp.status, (json.loads(body) if body else {})
     except urllib.error.HTTPError as e:
         return e.code, (json.loads(e.read() or b'{}'))
@@ -253,6 +255,77 @@ def section(repo, token, pr, label, out):
     return ''.join(parts)
 
 
+def _is_bot_comment(c, marker):
+    """Return True for a comment written by the Actions bot that starts with marker."""
+    user = c.get('user')
+    return (isinstance(user, dict)
+            and user.get('type') == 'Bot'
+            and user.get('login') == 'github-actions[bot]'
+            and (c.get('body') or '').startswith(marker))
+
+
+def _next_link(link):
+    """Return the rel="next" URL of a Link header, or None."""
+    for part in (link or '').split(','):
+        m = re.match(r'\s*<([^>]*)>\s*;\s*rel="next"', part)
+        if m:
+            return m.group(1)
+    return None
+
+
+def list_comments(base, pr, token):
+    """Return every comment of the PR (following pagination), or None on failure."""
+    url = f'{base}/{pr}/comments?per_page=100'
+    comments = []
+    while url:
+        headers = {}
+        status, page = api('GET', url, token, headers=headers)
+        if status != 200 or not isinstance(page, list):
+            print(f'listing comments failed ({status})', file=sys.stderr)
+            return None
+        comments += [c for c in page if isinstance(c, dict) and 'id' in c]
+        url = _next_link(headers.get('Link'))
+    return comments
+
+
+def _ok(status):
+    return 200 <= status < 300
+
+
+def post_sticky(repo, pr, token, body):
+    """
+    Post/update the single APE comment; always return 0 (failures only warn).
+
+    Uses the lowest-id comment carrying MARKER, then deletes duplicates after the
+    write succeeds. Nothing is posted if the comment list cannot be read.
+    Only comments by the Actions bot that start with MARKER are touched.
+    """
+    base = f'/repos/{repo}/issues'
+    comments = list_comments(base, pr, token)
+    if comments is None:
+        print('::warning::could not list the PR comments; skipping the APE comment')
+        return 0
+    mine = sorted((c for c in comments if _is_bot_comment(c, MARKER)),
+                  key=lambda c: c['id'])
+    if mine:
+        keep_id = mine[0]['id']
+        st, _ = api('PATCH', f'{base}/comments/{keep_id}', token, {'body': body})
+        print(f'updated comment {keep_id}')
+    else:
+        keep_id = None
+        st, _ = api('POST', f'{base}/{pr}/comments', token, {'body': body})
+        print('created comment')
+    if not _ok(st):
+        print(f'::warning::writing the APE comment failed ({st})')
+        return 0
+    for c in mine:
+        if c['id'] != keep_id:
+            st, _ = api('DELETE', f'{base}/comments/{c["id"]}', token)
+            if not _ok(st):
+                print(f'deleting stale comment {c["id"]} failed ({st})', file=sys.stderr)
+    return 0
+
+
 def main():
     token = os.environ.get('GITHUB_TOKEN', '')
     repo = os.environ.get('GITHUB_REPOSITORY', '')
@@ -322,16 +395,8 @@ def main():
     )
 
     # Sticky comment: update the existing marker comment if present, else create.
-    _, comments = api('GET', f'/repos/{repo}/issues/{pr}/comments?per_page=100', token)
-    existing = next(
-        (c for c in comments if isinstance(c, dict) and MARKER in c.get('body', '')), None)
-    if existing:
-        api('PATCH', f'/repos/{repo}/issues/comments/{existing["id"]}', token, {'body': body})
-        print(f'updated comment {existing["id"]}')
-    else:
-        api('POST', f'/repos/{repo}/issues/{pr}/comments', token, {'body': body})
-        print('created comment')
+    return post_sticky(repo, pr, token, body)
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())
