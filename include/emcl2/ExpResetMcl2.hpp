@@ -38,6 +38,19 @@ public:
 
   void sensorUpdate(double lidar_x, double lidar_y, double lidar_t, bool inv) override;
 
+  // After this many consecutive scans with an expansion reset, every further
+  // expansion reset is followed by replacing a fixed share of the particles
+  // with uniform samples over the free space. 0 disables it.
+  void setExpansionResetEscalationCount(int n) {escalation_count_ = n > 0 ? n : 0;}
+  int consecutiveExpansionResets(void) const {return consecutive_resets_;}
+  int lastInjectedParticles(void) const {return last_injected_;}
+
+  static constexpr double kEscalationInjectionRate = 0.1;
+
+protected:
+  void injectUniformParticles(void);
+  void onParticlesReplaced(void) override {endEscalationStreak();}
+
 private:
   double alpha_threshold_;
   double expansion_radius_position_;
@@ -48,7 +61,13 @@ private:
   bool sensor_reset_;
   bool enable_expansion_resetting_;
 
+  int escalation_count_ = 0;
+  int consecutive_resets_ = 0;
+  int injected_scans_ = 0;
+  int last_injected_ = 0;
+
   void expansionReset(void);
+  void endEscalationStreak(void);
   void applyLikelihood(Scan & scan, double k);
 
   // bool Particle::isPenetrating(

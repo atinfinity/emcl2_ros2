@@ -112,6 +112,9 @@ protected:
 
   std::mt19937 rng_ {std::random_device{}()};
 
+  // Called after initialize() or simpleReset() replaced the whole particle set.
+  virtual void onParticlesReplaced(void) {}
+
   double normalizeAngle(double t);
   void resampling(void);
   double normalizeBelief(void);
