@@ -1,6 +1,20 @@
 # Copyright 2026 emcl2_ros2 developers
 # SPDX-FileCopyrightText: 2026 emcl2_ros2 developers
 # SPDX-License-Identifier: LGPL-3.0-or-later
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the GNU Lesser General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
 """Tests for the affected-beam ratio and gap check in add_map_obstacles.py."""
 
 import math
@@ -16,7 +30,7 @@ amo = __import__('add_map_obstacles')
 
 @pytest.fixture
 def empty_map(tmp_path):
-    """A 10 m x 10 m free map (0.05 m cells) with a 0.1 m occupied border."""
+    """Build a 10 m x 10 m free map (0.05 m cells) with a 0.1 m occupied border."""
     n = 200
     px = bytearray([254] * (n * n))
     for i in range(n):
