@@ -62,6 +62,10 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_emcl2 test/test_emcl2.cpp)
   target_link_libraries(test_emcl2 emcl2_core)
+
+  ament_add_gtest(test_emcl2_tf test/test_emcl2_tf.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST OMP_NUM_THREADS=2 TIMEOUT 30)
+  target_link_libraries(test_emcl2_tf emcl2_component)
 endif()
 
 install(PROGRAMS

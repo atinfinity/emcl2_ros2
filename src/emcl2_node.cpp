@@ -211,6 +211,9 @@ void EMcl2Node::initCommunication(void)
 
 void EMcl2Node::initTF(void)
 {
+  // The filter holds a reference to the buffer and cancels its pending
+  // transform requests on destruction, so it must go before the buffer.
+  laser_scan_filter_.reset();
   tfb_.reset();
   tfl_.reset();
   tf_.reset();
@@ -304,7 +307,6 @@ void EMcl2Node::receiveMap(const nav_msgs::msg::OccupancyGrid::ConstSharedPtr ms
   RCLCPP_INFO(get_logger(), "Received map.");
   if (!init_pf_) {
     initPF();
-    initTF();
   } else {
     // keep the current particle distribution; only rebuild the likelihood field
     pf_->setMap(initMap());
