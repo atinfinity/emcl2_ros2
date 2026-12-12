@@ -213,5 +213,50 @@ class RecoveryOrderTest(unittest.TestCase):
         self.assertLess(layout[0][0], layout[1][0])
 
 
+class MismatchTableTest(unittest.TestCase):
+    def _dir(self, name, files=None):
+        d = os.path.join(self._tmp, name)
+        os.makedirs(d)
+        for fname, text in (files or {}).items():
+            with open(os.path.join(d, fname), 'w') as f:
+                f.write(text)
+        return d
+
+    def setUp(self):
+        import tempfile
+        self._t = tempfile.TemporaryDirectory()
+        self.addCleanup(self._t.cleanup)
+        self._tmp = self._t.name
+
+    def test_mismatch_txt_gives_difference_and_details(self):
+        d = self._dir('localization_eval_arcs', {'mismatch.txt': (
+            'side=world\ncircle=1.0,2.0,3.0\n'
+            'world_rects=1,2,0.5,0.5;3,4,0.5,0.5;5,6,0.5,0.5\n'
+            'world_affected_beams=52.8%\nworld_gaps=0.4,0.5,0.6\n'
+            'world_min_gap=0.4\nworld_gap_ok=true\n')})
+        table = ape.ape_table([('x', d)], {}, with_difference=True)
+        self.assertIn('| shape | Difference |', table)
+        self.assertIn('3 slabs, world only, 52.8% of beams', table)
+        det = ape.mismatch_details([('x', d)])
+        self.assertTrue(det.startswith('<details>'))
+        self.assertIn('world_only slabs', det)
+        self.assertIn('1,2,0.5,0.5;3,4,0.5,0.5;5,6,0.5,0.5', det)
+        self.assertIn('0.4,0.5,0.6', det)
+
+    def test_missing_mismatch_txt_is_na(self):
+        d = self._dir('localization_eval_arcs')
+        table = ape.ape_table([('x', d)], {}, with_difference=True)
+        self.assertIn('| arcs | n/a |', table)
+        self.assertEqual(ape.mismatch_details([('x', d)]), '')
+
+    def test_tracking_table_unchanged(self):
+        d = self._dir('localization_eval_full', {'mismatch.txt': 'side=map\n'})
+        table = ape.ape_table([('x', d)], {})
+        self.assertNotIn('Difference', table)
+        self.assertEqual(table.splitlines()[1], '|---|' + '---|' * 9)
+        self.assertTrue(table.splitlines()[2].startswith('| full | n/a |'))
+        self.assertEqual(len(table.splitlines()[0].split('|')), 12)
+
+
 if __name__ == '__main__':
     unittest.main()

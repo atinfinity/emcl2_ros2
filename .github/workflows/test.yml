@@ -44,7 +44,7 @@ jobs:
           colcon test-result --verbose
         shell: bash
       - name: Test CI comment scripts
-        run: python3 -m unittest discover -s test -p 'test_post_eval_comments.py'
+        run: python3 -m pytest -q test/test_post_eval_comments.py test/test_map_coverage.py
       - name: Composition smoke test
         run: |
           cd /root/ros2_ws
@@ -87,15 +87,16 @@ jobs:
   # (the shape only appears in the artifact name, OUTPUT_DIR and DRIVE_PATH).
   #
   # Map/world mismatch cases (informational, reported in a separate table):
-  # the arcs path is driven with the same three boxes (world x,y,sx,sy in
+  # the arcs path is driven with the same three boards (world x,y,sx,sy in
   # metres) placed only in the world (`unmapped`: the map stays unchanged) or
-  # only on the map (`phantom`: the world stays unchanged). The boxes sit in
-  # free space of nav2_bringup/maps/tb3_sandbox (res 0.05, origin -10,-10):
-  # two in the gaps of the left pillar column (0.20 m from the nearest
-  # occupied cell) and one in the free area to the upper left (0.13 m from a
-  # wall). The arcs path is a circle of radius 0.40 around (-2.0, 0.0); the
-  # boxes' edges stay at least 0.45 m from it, so the robot never touches
-  # them. These legs use continue-on-error so they never fail the workflow.
+  # only on the map (`phantom`: the world stays unchanged). Board A is a
+  # vertical board hiding the left pillar column; B and C are horizontal
+  # boards above and below it. The arcs path is a circle of radius 0.40
+  # around (-2.0, 0.0); the boards stay at least 0.40 m from it, so the robot
+  # never touches them. The affected beam rate is 52.8% (computed by
+  # add_map_obstacles.py --coverage, also shown in mismatch.txt and the PR
+  # comment). Chosen as the strongest layout in a 3-run sweep.
+  # These legs use continue-on-error so they never fail the workflow.
   # To add a mismatch case: add an include element (drive_path plus
   # world_add_boxes and/or map_add_obstacles) and one --mismatch argument.
   localization:
@@ -111,11 +112,11 @@ jobs:
         include:
           - shape: unmapped
             drive_path: arcs
-            world_add_boxes: "-1.1,0.55,0.3,0.3;-1.1,-0.55,0.3,0.3;-1.8,1.2,0.3,0.3"
+            world_add_boxes: "-1.1,0.0,0.1,2.4;-1.75,0.85,1.2,0.1;-1.7,-0.95,1.1,0.1"
             informational: true
           - shape: phantom
             drive_path: arcs
-            map_add_obstacles: "-1.1,0.55,0.3,0.3;-1.1,-0.55,0.3,0.3;-1.8,1.2,0.3,0.3"
+            map_add_obstacles: "-1.1,0.0,0.1,2.4;-1.75,0.85,1.2,0.1;-1.7,-0.95,1.1,0.1"
             informational: true
     steps:
       - uses: actions/checkout@v5
@@ -202,8 +203,8 @@ jobs:
             "Lawnmower tour (straight)=$GITHUB_WORKSPACE/eval/localization_eval_full" \
             "Arc orbit (translate + rotate)=$GITHUB_WORKSPACE/eval/localization_eval_arcs" \
             "In-place rotation only=$GITHUB_WORKSPACE/eval/localization_eval_spin" \
-            --mismatch "Unmapped boxes (world only, arcs)=$GITHUB_WORKSPACE/eval/localization_eval_unmapped" \
-            --mismatch "Phantom obstacles (map only, arcs)=$GITHUB_WORKSPACE/eval/localization_eval_phantom"
+            --mismatch "Unmapped slabs (world only, arcs)=$GITHUB_WORKSPACE/eval/localization_eval_unmapped" \
+            --mismatch "Phantom slabs (map only, arcs)=$GITHUB_WORKSPACE/eval/localization_eval_phantom"
         shell: bash
 
   # Informational: measures how well/fast emcl2 recovers a correct pose from a
