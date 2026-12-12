@@ -348,12 +348,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shape: [odom]
-        cfg: [base, r6, r8, r12]
+        shape: [full, arcs, spin, unmapped, phantom, odom]
+        cfg: [base, r6]
         rep: [1, 2, 3]
         include:
-          # shape -> drive settings (add the other shapes here for stage 2;
-          # a shape missing from the axis above would create extra jobs)
+          # shape -> drive settings (every shape must be on the axis above;
+          # a shape missing from the axis would create extra jobs)
+          - shape: full
+            drive_path: full
+          - shape: arcs
+            drive_path: arcs
+          - shape: spin
+            drive_path: spin
+          - shape: unmapped
+            drive_path: arcs
+            world_add_boxes: "-1.1,0.0,0.1,2.4;-1.75,0.85,1.2,0.1;-1.7,-0.95,1.1,0.1"
+          - shape: phantom
+            drive_path: arcs
+            map_add_obstacles: "-1.1,0.0,0.1,2.4;-1.75,0.85,1.2,0.1;-1.7,-0.95,1.1,0.1"
           - shape: odom
             drive_path: arcs
             odom_wheel_radius_scale: "0.5"
@@ -361,27 +373,9 @@ jobs:
           - cfg: base
             reset: "false"
             k: "1.0"
-          - cfg: r1
-            reset: "true"
-            k: "1.0"
-          - cfg: r2
-            reset: "true"
-            k: "2.0"
-          - cfg: r3
-            reset: "true"
-            k: "3.0"
-          - cfg: r4
-            reset: "true"
-            k: "4.0"
           - cfg: r6
             reset: "true"
             k: "6.0"
-          - cfg: r8
-            reset: "true"
-            k: "8.0"
-          - cfg: r12
-            reset: "true"
-            k: "12.0"
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup-deps
@@ -413,6 +407,8 @@ jobs:
           grep -E "^ *likelihood_exponent: $K\$" "$SWEEP_PARAMS" || exit 1
           echo "== sweep: shape=${{ matrix.shape }} cfg=${{ matrix.cfg }} reset=$RESET k=$K =="
           DRIVE_PATH=${{ matrix.drive_path || matrix.shape }} \
+            WORLD_ADD_BOXES="${{ matrix.world_add_boxes }}" \
+            MAP_ADD_OBSTACLES="${{ matrix.map_add_obstacles }}" \
             ODOM_WHEEL_RADIUS_SCALE="${{ matrix.odom_wheel_radius_scale }}" \
             PARAMS_FILE="$SWEEP_PARAMS" \
             OUTPUT_DIR=/root/ros2_ws/sweep_out \
@@ -426,11 +422,10 @@ jobs:
           path: /root/ros2_ws/sweep_out/
           if-no-files-found: warn
 
-  # TEMPORARY (revert before merge). Disabled in stage 1; enable for stage 2
-  # by removing the `if` and filling the matrix (A: 5 reps, B: 10 reps).
+  # TEMPORARY (revert before merge). Stage 2: A has 5 reps, B has 10 reps
+  # (rep 6-10 of A are excluded).
   sweep-recovery:
     name: sweep-recovery (${{ matrix.scenario }}, ${{ matrix.cfg }}, ${{ matrix.rep }})
-    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     continue-on-error: true
@@ -438,16 +433,33 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [a]
-        cfg: [base]
-        rep: [1]
+        scenario: [a, b]
+        cfg: [base, r6]
+        rep: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        exclude:
+          - scenario: a
+            rep: 6
+          - scenario: a
+            rep: 7
+          - scenario: a
+            rep: 8
+          - scenario: a
+            rep: 9
+          - scenario: a
+            rep: 10
         include:
           - scenario: a
             trigger_global_loc: "true"
             params: emcl2_recovery.param.yaml
+          - scenario: b
+            trigger_global_loc: "false"
+            params: emcl2_recovery_wrong_init.param.yaml
           - cfg: base
             reset: "false"
             k: "1.0"
+          - cfg: r6
+            reset: "true"
+            k: "6.0"
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup-deps
