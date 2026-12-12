@@ -124,6 +124,9 @@ This node also has a sensor resetting algorithm. When `sensor_reset` is true, a 
 | `likelihood_exponent`          | `double`  | 6.0        | exponent k applied to the per-particle likelihood ratio (L_i / L_max)^k in the sensor update; values <= 0 fall back to 1.0 with a warning. Use k != 1 together with `reset_weight_after_resampling: true`, because without the reset the weight sum can fall below the 1e-6 threshold and trigger a full weight reset |
 | `global_localization_converged_stddev` | `double` | 0.3 [m] | after a global localization (`simpleReset`), the likelihood exponent is forced to 1 until the position spread sqrt(var_x + var_y) of all particles falls below this value; then `likelihood_exponent` applies. Values <= 0 disable this (the exponent is always `likelihood_exponent`). No effect while `likelihood_exponent` is 1.0 |
 
+> [!NOTE]
+> The defaults of `reset_weight_after_resampling` (`false` → `true`) and `likelihood_exponent` (`1.0` → `6.0`) changed. Nodes that do not set them, or that use the bundled `config/*.param.yaml`, now behave differently. In particular, `weight` in `particle_cloud` is always 1/N. To get the earlier behaviour back, set **both** `reset_weight_after_resampling: false` and `likelihood_exponent: 1.0`. Setting only `likelihood_exponent: 1.0` leaves the weight reset on, so it does not restore the earlier behaviour.
+
 
 
 The followings have never been implemented yet.
