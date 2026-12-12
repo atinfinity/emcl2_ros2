@@ -117,6 +117,23 @@ jobs:
             drive_path: arcs
             map_add_obstacles: "-1.1,0.55,0.3,0.3;-1.1,-0.55,0.3,0.3;-1.8,1.2,0.3,0.3"
             informational: true
+          # TEMP sweep (#87), removed before merge
+          - shape: sweep_s1
+            drive_path: arcs
+            world_add_boxes: "-1.1,0.0,0.1,2.4"
+            informational: true
+          - shape: sweep_s2
+            drive_path: arcs
+            world_add_boxes: "-1.1,0.0,0.1,2.4;-1.75,0.85,1.2,0.1"
+            informational: true
+          - shape: sweep_s3
+            drive_path: arcs
+            world_add_boxes: "-1.1,0.0,0.1,2.4;-1.75,0.85,1.2,0.1;-1.7,-0.95,1.1,0.1"
+            informational: true
+          - shape: sweep_p3
+            drive_path: arcs
+            map_add_obstacles: "-1.1,0.0,0.1,2.4;-1.75,0.85,1.2,0.1;-1.7,-0.95,1.1,0.1"
+            informational: true
     steps:
       - uses: actions/checkout@v5
       - name: Build and install dependencies
