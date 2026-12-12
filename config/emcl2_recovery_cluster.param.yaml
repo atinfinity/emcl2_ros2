@@ -21,6 +21,7 @@
     enable_expansion_resetting: true
     reset_weight_after_resampling: false
     likelihood_exponent: 1.0
+    global_localization_converged_stddev: 0.3
     # Report the pose of the largest particle cluster (the dominant mode) instead
     # of the mean over all particles. Under a multi-modal belief -- e.g. the
     # symmetric_room world where a pose and its 180 deg twin are indistinguishable

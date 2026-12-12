@@ -49,7 +49,7 @@ private:
   bool enable_expansion_resetting_;
 
   void expansionReset(void);
-  void applyLikelihood(Scan & scan);
+  void applyLikelihood(Scan & scan, double k);
 
   // bool Particle::isPenetrating(
   double nonPenetrationRate(int skip, LikelihoodFieldMap * map, Scan & scan);

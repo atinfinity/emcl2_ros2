@@ -122,6 +122,7 @@ This node also has a sensor resetting algorithm. When `sensor_reset` is true, a 
 | `enable_expansion_resetting`   | `bool`    | true       | flag to enable/disable expansion resetting; when set to false, the expansion reset is skipped even if alpha falls below alpha_threshold |
 | `reset_weight_after_resampling` | `bool`   | false      | reset every particle weight to 1/N after resampling, so the posterior is carried by the particle density only; `weight` in `particle_cloud` becomes a constant 1/N |
 | `likelihood_exponent`          | `double`  | 1.0        | exponent k applied to the per-particle likelihood ratio (L_i / L_max)^k in the sensor update; values <= 0 fall back to 1.0 with a warning. Use k != 1 together with `reset_weight_after_resampling: true`, because without the reset the weight sum can fall below the 1e-6 threshold and trigger a full weight reset |
+| `global_localization_converged_stddev` | `double` | 0.3 [m] | after a global localization (`simpleReset`), the likelihood exponent is forced to 1 until the position spread sqrt(var_x + var_y) of all particles falls below this value; then `likelihood_exponent` applies. Values <= 0 disable this (the exponent is always `likelihood_exponent`). No effect while `likelihood_exponent` is 1.0 |
 
 
 

@@ -542,6 +542,119 @@ TEST(MclTest, nonPositiveOrNanLikelihoodExponentFallsBackToOne)
   }
 }
 
+namespace
+{
+class GlobalModePf : public emcl2::ExpResetMcl2
+{
+public:
+  using emcl2::ExpResetMcl2::ExpResetMcl2;
+  double effectiveK() const {return effectiveLikelihoodExponent();}
+  double spread() const {return positionSpread();}
+  void updateState() {updateGlobalLocalizationState();}
+};
+
+std::shared_ptr<GlobalModePf> makeGlobalModePf(int n, double k, double stddev)
+{
+  auto om = std::make_shared<emcl2::OdomModel>(0.1, 0.1, 0.1, 0.1);
+  auto pf = std::make_shared<GlobalModePf>(
+    emcl2::Pose(0.5, 2.0, 0.0), n, makeScan(), om, makeWallGrid(), 0.0, 0.05, 0.2, 0.5, 0.1,
+    false, false);
+  pf->setLikelihoodExponent(k);
+  pf->setGlobalLocalizationConvergedStddev(stddev);
+  return pf;
+}
+
+void gatherParticles(GlobalModePf & pf, double x, double y)
+{
+  for (auto & p : pf.particles_) {
+    p.p_.x_ = x;
+    p.p_.y_ = y;
+  }
+}
+}  // namespace
+
+TEST(MclTest, globalModeUsesExponentOneAfterSimpleReset)
+{
+  auto pf = makeGlobalModePf(50, 6.0, 0.01);
+  EXPECT_DOUBLE_EQ(pf->effectiveK(), 6.0);
+  pf->simpleReset();
+  EXPECT_TRUE(pf->isGlobalLocalizing());
+  EXPECT_DOUBLE_EQ(pf->effectiveK(), 1.0);
+}
+
+TEST(MclTest, globalModeEndsWhenPositionSpreadIsBelowThreshold)
+{
+  auto pf = makeGlobalModePf(50, 6.0, 0.3);
+  pf->simpleReset();
+  ASSERT_GT(pf->spread(), 0.3);
+  pf->updateState();
+  EXPECT_TRUE(pf->isGlobalLocalizing());
+  EXPECT_DOUBLE_EQ(pf->effectiveK(), 1.0);
+
+  gatherParticles(*pf, 0.5, 0.5);
+  EXPECT_NEAR(pf->spread(), 0.0, 1e-9);
+  pf->updateState();
+  EXPECT_FALSE(pf->isGlobalLocalizing());
+  EXPECT_DOUBLE_EQ(pf->effectiveK(), 6.0);
+}
+
+TEST(MclTest, positionSpreadIsRootOfSummedVariances)
+{
+  auto pf = makeGlobalModePf(2, 1.0, 0.3);
+  pf->particles_[0].p_.x_ = 0.0;
+  pf->particles_[0].p_.y_ = 0.0;
+  pf->particles_[1].p_.x_ = 0.6;
+  pf->particles_[1].p_.y_ = 0.8;
+  // var_x = 0.09, var_y = 0.16
+  EXPECT_NEAR(pf->spread(), 0.5, 1e-12);
+}
+
+TEST(MclTest, initializeLeavesGlobalMode)
+{
+  auto pf = makeGlobalModePf(50, 6.0, 0.3);
+  pf->simpleReset();
+  ASSERT_TRUE(pf->isGlobalLocalizing());
+  pf->initialize(0.5, 0.5, 0.0);
+  EXPECT_FALSE(pf->isGlobalLocalizing());
+  EXPECT_DOUBLE_EQ(pf->effectiveK(), 6.0);
+
+  pf->simpleReset();
+  ASSERT_TRUE(pf->isGlobalLocalizing());
+  EXPECT_TRUE(pf->initialize(0.5, 0.5, 0.0, {0.01, 0, 0, 0, 0.01, 0, 0, 0, 0.01}));
+  EXPECT_FALSE(pf->isGlobalLocalizing());
+}
+
+TEST(MclTest, nonPositiveThresholdNeverEntersGlobalMode)
+{
+  for (double stddev : {0.0, -1.0}) {
+    auto pf = makeGlobalModePf(50, 6.0, stddev);
+    pf->simpleReset();
+    EXPECT_FALSE(pf->isGlobalLocalizing());
+    EXPECT_DOUBLE_EQ(pf->effectiveK(), 6.0);
+  }
+}
+
+TEST(MclTest, sensorUpdateLeavesGlobalModeOnlyAfterConvergence)
+{
+  const int n = 50;
+  auto pf = makeGlobalModePf(n, 6.0, 0.01);
+  auto msg = std::make_shared<sensor_msgs::msg::LaserScan>();
+  msg->angle_min = -0.2;
+  msg->angle_max = 0.2;
+  msg->angle_increment = 0.01;
+  msg->ranges.assign(41, 0.5);
+  pf->setScan(msg);
+
+  pf->simpleReset();
+  pf->sensorUpdate(0.0, 0.0, 0.0, false);
+  EXPECT_TRUE(pf->isGlobalLocalizing());
+
+  gatherParticles(*pf, 0.5, 2.0);
+  pf->clearProcessedScan();
+  pf->sensorUpdate(0.0, 0.0, 0.0, false);
+  EXPECT_FALSE(pf->isGlobalLocalizing());
+}
+
 TEST(MemoryLifecycleTest, likelihoodFieldMapConstructDestroyLoop)
 {
   auto grid = makeMap(100, 100, 0.05);
