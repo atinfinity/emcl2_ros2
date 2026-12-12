@@ -11,6 +11,16 @@
 #   OUTPUT_DIR=<path>              where evo results/plots are written
 #   RETRIES=<n>                    bringup attempts before giving up (default: 3)
 #
+# Map/world mismatch (WORLD_ADD_BOXES / MAP_ADD_OBSTACLES set) also writes
+# OUTPUT_DIR/mismatch.txt, one key=value per line (absent when both are unset):
+#   side=world|map|both
+#   <s>_rects=x,y,sx,sy;...       for each active side <s> in {world,map}
+#   <s>_affected_beams=NN.N%      beams on the arc circle whose range changes
+#   <s>_gaps=g1,g2,...            per-rectangle gap to the circle [m]
+#   <s>_min_gap=G                 smallest gap [m]
+#   <s>_gap_ok=true|false         false if min_gap < 0.3 m (warned, run continues)
+#   circle=cx,cy,r                the arcs path circle used
+#
 # Requires: this workspace sourced, nav2_minimal_tb3_sim, nav2_bringup, evo.
 set -e
 
@@ -102,6 +112,7 @@ open(dst, 'w').write(s[:i] + plugin + s[i:])
 PY
 
 # 1b) Optionally desync the world and the map (map/world mismatch eval).
+BASE_MAP="${MAP_YAML:-$(ros2 pkg prefix --share nav2_bringup)/maps/tb3_sandbox.yaml}"
 if [ -n "$WORLD_ADD_BOXES" ]; then
   echo "[eval] adding world-only boxes: $WORLD_ADD_BOXES"
   python3 - "$WORK/world.sdf" "$WORLD_ADD_BOXES" <<'PY'
@@ -128,9 +139,46 @@ PY
 fi
 if [ -n "$MAP_ADD_OBSTACLES" ]; then
   echo "[eval] adding map-only obstacles: $MAP_ADD_OBSTACLES"
-  BASE_MAP="${MAP_YAML:-$(ros2 pkg prefix --share nav2_bringup)/maps/tb3_sandbox.yaml}"
   MAP_YAML=$(ros2 run emcl2 add_map_obstacles.py "$BASE_MAP" "$WORK" "$MAP_ADD_OBSTACLES" 2>/dev/null) ||
     { echo "[eval] ERROR: failed to build mismatch map"; exit 1; }
+fi
+
+# 1c) Record the mismatch (rectangles, affected-beam ratio, gap to the arcs
+#     circle) in mismatch.txt. A too-small gap only warns; it never stops the run.
+write_mismatch() {
+  local drive circle="-2.0,0.0,0.40" side="" out="$OUTPUT_DIR/mismatch.txt"
+  # Use the same circle as drive_path.py's arcs path (ARC_CENTER / ARC_RADIUS).
+  drive="$(ros2 pkg prefix emcl2 2>/dev/null)/lib/emcl2/drive_path.py"
+  if [ -f "$drive" ]; then
+    local c r
+    c=$(sed -n 's/^ARC_CENTER *= *(\(.*\)).*/\1/p' "$drive" | tr -d ' ')
+    r=$(sed -n 's/^ARC_RADIUS *= *\([0-9.]*\).*/\1/p' "$drive")
+    [ -n "$c" ] && [ -n "$r" ] && circle="$c,$r"
+  fi
+  [ -n "$WORLD_ADD_BOXES" ] && side="world"
+  [ -n "$MAP_ADD_OBSTACLES" ] && { [ -n "$side" ] && side="both" || side="map"; }
+  { echo "side=$side"; echo "circle=$circle"; } > "$out"
+  local s rects res rc
+  for s in world map; do
+    if [ "$s" = world ]; then rects="$WORLD_ADD_BOXES"; else rects="$MAP_ADD_OBSTACLES"; fi
+    [ -n "$rects" ] || continue
+    rc=0
+    res=$(ros2 run emcl2 add_map_obstacles.py --coverage "$circle" "$BASE_MAP" "$rects" 2>/dev/null) || rc=$?
+    {
+      echo "${s}_rects=$rects"
+      echo "$res" | sed -n "s/^affected_beams=/${s}_affected_beams=/p;s/^gaps=/${s}_gaps=/p;s/^min_gap=/${s}_min_gap=/p"
+      if [ "$rc" -eq 0 ]; then echo "${s}_gap_ok=true"; else echo "${s}_gap_ok=false"; fi
+    } >> "$out"
+    if [ "$rc" -ne 0 ]; then
+      echo "[eval] WARN: $s-side rectangles come within 0.3 m of the path circle (or coverage failed, rc=$rc); continuing"
+    fi
+  done
+  cat "$out"
+}
+MISMATCH_ARGS=()
+if [ -n "$WORLD_ADD_BOXES" ] || [ -n "$MAP_ADD_OBSTACLES" ]; then
+  write_mismatch
+  MISMATCH_ARGS=("$WORLD_ADD_BOXES" "$MAP_ADD_OBSTACLES")
 fi
 
 # 2) Bring up sim + emcl2, retrying if localization does not actually start.
@@ -360,7 +408,8 @@ else
   # using the map emcl2 actually localized against (the mismatch map if any).
   plot_map="${MAP_YAML:-$(ros2 pkg prefix --share nav2_bringup)/maps/tb3_sandbox.yaml}"
   ros2 run emcl2 plot_trajectory_on_map.py "$GT_TUM" "$EST_TUM" "$plot_map" \
-    "$OUTPUT_DIR/trajectory_map.png" "emcl2 estimate vs ground truth on map" > /dev/null 2>&1 ||
+    "$OUTPUT_DIR/trajectory_map.png" "emcl2 estimate vs ground truth on map" \
+    "${MISMATCH_ARGS[@]}" > /dev/null 2>&1 ||
     echo "[eval] WARN: trajectory-on-map plot failed"
 
   # Peak linear/angular speed and path length actually driven (from ground truth).
