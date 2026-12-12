@@ -28,8 +28,8 @@
     range_threshold: 0.3
     sensor_reset: true
     enable_expansion_resetting: true
-    reset_weight_after_resampling: false
-    likelihood_exponent: 1.0
+    reset_weight_after_resampling: true
+    likelihood_exponent: 6.0
     global_localization_converged_stddev: 0.3
     odom_fw_dev_per_fw: 0.19
     odom_fw_dev_per_rot: 0.0001
