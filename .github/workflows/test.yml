@@ -44,7 +44,7 @@ jobs:
           colcon test-result --verbose
         shell: bash
       - name: Test CI comment scripts
-        run: python3 -m unittest discover -s test -p 'test_post_eval_comments.py'
+        run: python3 -m pytest -q test/test_post_eval_comments.py test/test_map_coverage.py
       - name: Composition smoke test
         run: |
           cd /root/ros2_ws
@@ -203,8 +203,8 @@ jobs:
             "Lawnmower tour (straight)=$GITHUB_WORKSPACE/eval/localization_eval_full" \
             "Arc orbit (translate + rotate)=$GITHUB_WORKSPACE/eval/localization_eval_arcs" \
             "In-place rotation only=$GITHUB_WORKSPACE/eval/localization_eval_spin" \
-            --mismatch "Unmapped boxes (world only, arcs)=$GITHUB_WORKSPACE/eval/localization_eval_unmapped" \
-            --mismatch "Phantom obstacles (map only, arcs)=$GITHUB_WORKSPACE/eval/localization_eval_phantom"
+            --mismatch "Unmapped slabs (world only, arcs)=$GITHUB_WORKSPACE/eval/localization_eval_unmapped" \
+            --mismatch "Phantom slabs (map only, arcs)=$GITHUB_WORKSPACE/eval/localization_eval_phantom"
         shell: bash
 
   # Informational: measures how well/fast emcl2 recovers a correct pose from a
