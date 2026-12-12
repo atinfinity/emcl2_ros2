@@ -333,3 +333,129 @@ jobs:
             "Global localization (A)=$GITHUB_WORKSPACE/recovery/recovery_a" \
             "Wrong initial pose (B)=$GITHUB_WORKSPACE/recovery/recovery_b"
         shell: bash
+
+  # TEMPORARY (revert before merge). Injection-guard sweep, recovery B only.
+  # C0: jazzy code, N=0 x 10; C25: jazzy code, N=25 x 30; T: PR head, N=25 x 30
+  # (70 jobs). The jazzy arms overlay include/src/test from 4e7a299 (the
+  # jazzy tip) on this checkout; the workflow and the parameter files stay
+  # those of the PR head.
+  sweep-g:
+    name: sweep-g (${{ matrix.arm }}, ${{ matrix.rep }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: true
+    container: osrf/ros:jazzy-desktop-full
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [C0, C25, T]
+        rep: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
+        exclude:
+          # C0 only needs 10 reps
+          - arm: C0
+            rep: 11
+          - arm: C0
+            rep: 12
+          - arm: C0
+            rep: 13
+          - arm: C0
+            rep: 14
+          - arm: C0
+            rep: 15
+          - arm: C0
+            rep: 16
+          - arm: C0
+            rep: 17
+          - arm: C0
+            rep: 18
+          - arm: C0
+            rep: 19
+          - arm: C0
+            rep: 20
+          - arm: C0
+            rep: 21
+          - arm: C0
+            rep: 22
+          - arm: C0
+            rep: 23
+          - arm: C0
+            rep: 24
+          - arm: C0
+            rep: 25
+          - arm: C0
+            rep: 26
+          - arm: C0
+            rep: 27
+          - arm: C0
+            rep: 28
+          - arm: C0
+            rep: 29
+          - arm: C0
+            rep: 30
+        include:
+          - arm: C0
+            ref: jazzy
+            count: 0
+          - arm: C25
+            ref: jazzy
+            count: 25
+          - arm: T
+            ref: head
+            count: 25
+    steps:
+      - uses: actions/checkout@v5
+      - name: Checkout the jazzy tip (code for the jazzy arms)
+        if: ${{ matrix.ref == 'jazzy' }}
+        uses: actions/checkout@v5
+        with:
+          ref: 4e7a299
+          path: jazzy_code
+      - name: Revert the code to jazzy (jazzy arms only)
+        if: ${{ matrix.ref == 'jazzy' }}
+        run: |
+          for d in include src test; do
+            rm -rf "$GITHUB_WORKSPACE/$d"
+            cp -r "$GITHUB_WORKSPACE/jazzy_code/$d" "$GITHUB_WORKSPACE/$d"
+          done
+          rm -rf "$GITHUB_WORKSPACE/jazzy_code"
+        shell: bash
+      - uses: ./.github/actions/setup-deps
+        with:
+          profile: sim
+      - name: Build
+        run: |
+          mkdir -p /root/ros2_ws/src
+          cp -r $GITHUB_WORKSPACE /root/ros2_ws/src/emcl2_ros2
+          cd /root/ros2_ws
+          source /opt/ros/$ROS_DISTRO/setup.bash
+          colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
+        shell: bash
+      - name: Run recovery scenario b (${{ matrix.arm }}, N=${{ matrix.count }}, ${{ matrix.rep }})
+        env:
+          COUNT: ${{ matrix.count }}
+        run: |
+          cd /root/ros2_ws
+          source /opt/ros/$ROS_DISTRO/setup.bash
+          source install/setup.bash
+          export PATH="$HOME/.local/bin:$PATH"
+          export HEADLESS_RENDERING=true
+          SWEEP_PARAMS=/root/ros2_ws/sweep.param.yaml
+          cp install/emcl2/share/emcl2/config/emcl2_recovery_wrong_init.param.yaml "$SWEEP_PARAMS"
+          sed -i -E "s/^( *expansion_reset_escalation_count:).*/\1 $COUNT/" "$SWEEP_PARAMS"
+          grep -E "^ *expansion_reset_escalation_count: $COUNT\$" "$SWEEP_PARAMS" || exit 1
+          echo "== sweep: sweep-g arm=${{ matrix.arm }} ref=${{ matrix.ref }} N=$COUNT =="
+          mkdir -p /root/ros2_ws/sweep_out
+          SCENARIO=recovery TRIGGER_GLOBAL_LOC=false \
+            PARAMS_FILE="$SWEEP_PARAMS" \
+            OUTPUT_DIR=/root/ros2_ws/sweep_out \
+            bash install/emcl2/share/emcl2/test/run_localization_eval.sh || true
+          echo "escalation started: $(grep -c 'Expansion reset escalation started' /root/ros2_ws/sweep_out/bringup.log || true)"
+          echo "injection guard lines: $(grep -c -i 'tempering\|likelihood exponent' /root/ros2_ws/sweep_out/bringup.log || true)"
+        shell: bash
+      - name: Upload results (bringup.log keeps the injection and guard INFO lines)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sweep-g-${{ matrix.arm }}-${{ matrix.rep }}
+          path: /root/ros2_ws/sweep_out/
+          if-no-files-found: warn
