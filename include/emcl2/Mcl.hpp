@@ -18,6 +18,7 @@
 #ifndef EMCL2__MCL_HPP_
 #define EMCL2__MCL_HPP_
 
+#include <array>
 #include <memory>
 #include <random>
 #include <sstream>
@@ -48,6 +49,16 @@ public:
   void motionUpdate(double x, double y, double t);
 
   void initialize(double x, double y, double t);
+  // Sample the particles from N(mean, cov). cov is the row-major 3x3 covariance
+  // of (x [m], y [m], yaw [rad]) given as VARIANCES (not standard deviations).
+  // An all-zero cov places every particle at the mean without drawing random
+  // numbers. Returns false and leaves the particles untouched if cov is not a
+  // finite, symmetric, positive semi-definite matrix.
+  bool initialize(double x, double y, double t, const std::array<double, 9> & cov);
+  // Lower-triangular Cholesky factor L (cov = L L^T). Accepts positive
+  // semi-definite input (zero pivots give zero columns). Returns false when
+  // cov is non-finite, asymmetric or has a negative eigenvalue.
+  static bool covarianceToCholesky(const std::array<double, 9> & cov, std::array<double, 9> & L);
 
   void setScan(const sensor_msgs::msg::LaserScan::ConstSharedPtr msg);
   void setMap(const std::shared_ptr<LikelihoodFieldMap> & map);

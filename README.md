@@ -69,7 +69,7 @@ This node also has a sensor resetting algorithm. When `sensor_reset` is true, a 
 | `map`         | [`nav_msgs/OccupancyGrid`](http://docs.ros.org/en/noetic/api/nav_msgs/html/msg/OccupancyGrid.html)                  | occupancy grid map                | 
 | `scan`        | [`sensor_msgs/LaserScan`](http://docs.ros.org/en/melodic/api/sensor_msgs/html/msg/LaserScan.html)                   | laser scans                       | 
 | `tf`          | [`tf/tfMessage`](http://docs.ros.org/en/noetic/api/tf/html/msg/tfMessage.html)                            | transforms                        | 
-| `initialpose` | [`geometry_msgs/PoseWithCovarianceStamped`](http://docs.ros.org/en/noetic/api/geometry_msgs/html/msg/PoseWithCovarianceStamped.html) | pose of particles for replacement | 
+| `initialpose` | [`geometry_msgs/PoseWithCovarianceStamped`](http://docs.ros.org/en/noetic/api/geometry_msgs/html/msg/PoseWithCovarianceStamped.html) | pose of particles for replacement. The particles are sampled from the pose and its `x`, `y`, `yaw` covariance (the 3x3 block over x, y, yaw, i.e. indices 0, 1, 5, 6, 7, 11, 30, 31, 35 of the 6x6 matrix). An all-zero covariance places every particle at the pose. rviz's `2D Pose Estimate` sends a non-zero covariance, so the particles are spread around the clicked pose; a covariance that is not finite, symmetric and positive semi-definite is ignored with a warning | 
 
 #### Published Topics
 
@@ -88,7 +88,7 @@ This node also has a sensor resetting algorithm. When `sensor_reset` is true, a 
 | `global_localization` | [`std_srvs/Empty`](https://docs.ros.org/en/jazzy/p/std_srvs/interfaces/srv/Empty.html) | scatter the particles uniformly over the free space of the map (global localization) |
 | `reinitialize_global_localization` | [`std_srvs/Empty`](https://docs.ros.org/en/jazzy/p/std_srvs/interfaces/srv/Empty.html) | same as `global_localization`; provided under the name used by `nav2_amcl` |
 | `request_nomotion_update` | [`std_srvs/Empty`](https://docs.ros.org/en/jazzy/p/std_srvs/interfaces/srv/Empty.html) | force one more sensor update on the latest scan without waiting for motion |
-| `set_initial_pose` | [`nav2_msgs/SetInitialPose`](https://docs.ros.org/en/jazzy/p/nav2_msgs/interfaces/srv/SetInitialPose.html) | (re)initialize the particles at the given pose, like publishing to `initialpose` |
+| `set_initial_pose` | [`nav2_msgs/SetInitialPose`](https://docs.ros.org/en/jazzy/p/nav2_msgs/interfaces/srv/SetInitialPose.html) | (re)initialize the particles at the given pose, like publishing to `initialpose` (the covariance is used the same way) |
 
 #### Parameters
 
@@ -103,6 +103,9 @@ This node also has a sensor resetting algorithm. When `sensor_reset` is true, a 
 | `initial_pose_x`               | `double`  | 0.0 [m]    | initial x coordinate of particles                                  |
 | `initial_pose_y`               | `double`  | 0.0 [m]    | initial y coordinate of particles                                  |
 | `initial_pose_a`               | `double`  | 0.0 [rad]  | initial yaw coordinate of particles                                |
+| `initial_cov_xx`               | `double`  | 0.0 [m^2]  | variance (not standard deviation) of the initial x; particles are sampled around the initial pose, and all three at 0 gives the single-point placement |
+| `initial_cov_yy`               | `double`  | 0.0 [m^2]  | variance of the initial y                                          |
+| `initial_cov_aa`               | `double`  | 0.0 [rad^2] | variance of the initial yaw                                       |
 | `odom_fw_dev_per_fw`           | `double`  | 0.19 [m/m] | standard deviation of forward motion noise by forward motion       |
 | `odom_fw_dev_per_rot`          | `double`  | 0.0001 [m/rad] | standard deviation of forward motion noise by rotational motion |
 | `odom_rot_dev_per_fw`          | `double`  | 0.13 [rad/m] | standard deviation of rotational motion noise by forward motion  |

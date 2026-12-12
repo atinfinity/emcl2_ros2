@@ -26,6 +26,7 @@
 #include <tf2_ros/transform_broadcaster.h>
 #include <tf2_ros/transform_listener.h>
 
+#include <array>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -123,6 +124,8 @@ private:
   bool scan_receive_;
   bool map_receive_;
   double init_x_, init_y_, init_t_;
+  // Row-major 3x3 covariance (variances: m^2, m^2, rad^2) of (x, y, yaw)
+  std::array<double, 9> init_cov_ {};
   double transform_tolerance_ = 0.2;
 
   void publishPose(
@@ -156,7 +159,8 @@ private:
   void cbSetInitialPose(
     const nav2_msgs::srv::SetInitialPose::Request::ConstSharedPtr req,
     nav2_msgs::srv::SetInitialPose::Response::SharedPtr);
-  void setInitialPose(double x, double y, double t);
+  void setInitialPose(double x, double y, double t, const std::array<double, 9> & cov);
+  static std::array<double, 9> covarianceFromMsg(const std::array<double, 36> & cov6);
   void initialPoseReceived(
     const geometry_msgs::msg::PoseWithCovarianceStamped::ConstSharedPtr
     msg);                                 // same name is found in amcl
