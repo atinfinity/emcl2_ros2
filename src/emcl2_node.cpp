@@ -163,6 +163,7 @@ void EMcl2Node::declareParameter()
   this->declare_parameter("base_frame_id", std::string("base_link"));
 
   this->declare_parameter("transform_tolerance", 0.2);
+  this->declare_parameter("tf_broadcast", true);
 
   this->declare_parameter("laser_min_range", 0.0);
   this->declare_parameter("laser_max_range", 100000000.0);
@@ -227,6 +228,7 @@ void EMcl2Node::initCommunication(void)
   this->get_parameter("base_frame_id", base_frame_id_);
 
   this->get_parameter("transform_tolerance", transform_tolerance_);
+  this->get_parameter("tf_broadcast", tf_broadcast_);
 
   // The update runs once per laser scan (see cbScan), so no periodic timer is
   // needed. Driving it from the scan keeps motionUpdate() and sensorUpdate()
@@ -548,7 +550,10 @@ void EMcl2Node::publishOdomFrame(double x, double y, double t)
   tmp_tf_stamped.child_frame_id = odom_frame_id_;
   tf2::convert(latest_tf_.inverse(), tmp_tf_stamped.transform);
 
-  tfb_->sendTransform(tmp_tf_stamped);
+  // latest_tf_ keeps being updated; only the broadcast is skipped.
+  if (tf_broadcast_) {
+    tfb_->sendTransform(tmp_tf_stamped);
+  }
 }
 
 void EMcl2Node::publishParticles(void)

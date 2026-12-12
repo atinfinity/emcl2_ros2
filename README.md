@@ -99,6 +99,7 @@ This node also has a sensor resetting algorithm. When `sensor_reset` is true, a 
 | `footprint_frame_id`           | `string`  | "base_footprint" | the frame of the localized robot's base                    |
 | `base_frame_id`                | `string`  | "base_link" | the frame of the robot's base. It is used for calculating the position and orientation of the LiDAR |
 | `global_frame_id`              | `string`  | "map"      | the frame for localization                                         |
+| `tf_broadcast`                 | `bool`    | true       | whether to publish the `map -> odom` transform. Set it to false when another node publishes it; `mcl_pose` and the particles are still published |
 | `initial_pose_x`               | `double`  | 0.0 [m]    | initial x coordinate of particles                                  |
 | `initial_pose_y`               | `double`  | 0.0 [m]    | initial y coordinate of particles                                  |
 | `initial_pose_a`               | `double`  | 0.0 [rad]  | initial yaw coordinate of particles                                |
