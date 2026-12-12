@@ -245,6 +245,108 @@ TEST_F(Emcl2TfTest, expired_scan_is_dropped_and_fresh_scan_is_processed)
   EXPECT_EQ(node->shutdown().label(), "finalized");
 }
 
+TEST_F(Emcl2TfTest, map_to_odom_is_not_broadcast_when_tf_broadcast_is_false)
+{
+  const auto options = rclcpp::NodeOptions()
+    .arguments({"--ros-args", "-r", "__ns:=/emcl2_tf_test"})
+    .parameter_overrides({
+      rclcpp::Parameter("transform_tolerance", 0.2),
+      rclcpp::Parameter("tf_broadcast", false),
+      rclcpp::Parameter("bond_heartbeat_period", 0.0),
+      rclcpp::Parameter("global_frame_id", "emcl2_no_tf_map"),
+      rclcpp::Parameter("odom_frame_id", "emcl2_no_tf_odom"),
+      rclcpp::Parameter("footprint_frame_id", "emcl2_no_tf_footprint"),
+      rclcpp::Parameter("base_frame_id", "emcl2_no_tf_base")});
+  auto node = std::make_shared<EMcl2Node>(options);
+  auto probe = std::make_shared<rclcpp::Node>("probe", "/emcl2_tf_test");
+  auto map_pub = probe->create_publisher<nav_msgs::msg::OccupancyGrid>(
+    "map", rclcpp::QoS(1).transient_local());
+  auto scan_pub = probe->create_publisher<sensor_msgs::msg::LaserScan>(
+    "scan", rclcpp::SensorDataQoS());
+  auto tf_pub = probe->create_publisher<tf2_msgs::msg::TFMessage>(
+    "/tf_static", tf2_ros::StaticBroadcasterQoS());
+  std::vector<rclcpp::Time> estimates;
+  std::vector<rclcpp::Time> pose_stamps;
+  auto pose_sub = probe->create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
+    "mcl_pose", 2,
+    [&pose_stamps](geometry_msgs::msg::PoseWithCovarianceStamped::ConstSharedPtr message) {
+      pose_stamps.emplace_back(message->header.stamp);
+    });
+  auto estimate_sub = probe->create_subscription<tf2_msgs::msg::TFMessage>(
+    "/tf", tf2_ros::DynamicListenerQoS(),
+    [&estimates](tf2_msgs::msg::TFMessage::ConstSharedPtr message) {
+      for (const auto & transform : message->transforms) {
+        if (transform.header.frame_id == "emcl2_no_tf_map") {
+          estimates.emplace_back(transform.header.stamp);
+        }
+      }
+    });
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(node->get_node_base_interface());
+  executor.add_node(probe);
+  const auto spin_until = [&executor](auto ready, auto timeout) {
+      const auto end = std::chrono::steady_clock::now() + timeout;
+      while (!ready() && std::chrono::steady_clock::now() < end) {
+        executor.spin_some();
+        std::this_thread::sleep_for(5ms);
+      }
+      return ready();
+    };
+
+  ASSERT_EQ(node->configure().label(), "inactive");
+  ASSERT_EQ(node->activate().label(), "active");
+  ASSERT_TRUE(spin_until([&]() {
+      return map_pub->get_subscription_count() == 1 && scan_pub->get_subscription_count() == 1 &&
+             tf_pub->get_subscription_count() == 1 && estimate_sub->get_publisher_count() == 1 &&
+             pose_sub->get_publisher_count() == 1;
+    }, 5s));
+
+  geometry_msgs::msg::TransformStamped odom;
+  odom.header.frame_id = "emcl2_no_tf_odom";
+  odom.child_frame_id = "emcl2_no_tf_footprint";
+  odom.transform.rotation.w = 1.0;
+  auto base = odom;
+  base.header.frame_id = odom.child_frame_id;
+  base.child_frame_id = "emcl2_no_tf_base";
+  tf2_msgs::msg::TFMessage transforms;
+  transforms.transforms = {odom, base};
+  tf_pub->publish(transforms);
+
+  nav_msgs::msg::OccupancyGrid map;
+  map.info.resolution = 0.1;
+  map.info.width = map.info.height = 20;
+  map.info.origin.orientation.w = 1.0;
+  map.data.resize(400, 0);
+  map.data.front() = 100;
+  map_pub->publish(map);
+
+  // A scan is only processed once the map has initialised the filter and the
+  // listener has the transforms, so give both time to arrive first.
+  const auto settle_end = std::chrono::steady_clock::now() + 1s;
+  while (std::chrono::steady_clock::now() < settle_end) {
+    executor.spin_some();
+    std::this_thread::sleep_for(5ms);
+  }
+
+  sensor_msgs::msg::LaserScan scan;
+  scan.header.frame_id = base.child_frame_id;
+  scan.range_max = 10.0;
+  scan.ranges = {1.0F};
+  const auto scan_stamp = probe->now();
+  scan.header.stamp = scan_stamp;
+  scan_pub->publish(scan);
+
+  // The pose arrives once the scan has been processed; the transform
+  // must not follow it.
+  ASSERT_TRUE(spin_until([&]() {return !pose_stamps.empty();}, 5s));
+  EXPECT_FALSE(spin_until([&]() {return !estimates.empty();}, 300ms));
+  EXPECT_TRUE(estimates.empty());
+  ASSERT_EQ(pose_stamps.size(), 1u);
+  EXPECT_EQ(pose_stamps.front(), scan_stamp);
+
+  EXPECT_EQ(node->shutdown().label(), "finalized");
+}
+
 TEST_F(Emcl2TfTest, can_immediately_clean_up_and_reconfigure)
 {
   auto node = std::make_shared<EMcl2Node>();

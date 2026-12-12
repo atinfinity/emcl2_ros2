@@ -104,6 +104,7 @@ private:
   std::string base_frame_id_;
 
   std::shared_ptr<tf2_ros::TransformBroadcaster> tfb_;
+  bool tf_broadcast_ = true;
   std::shared_ptr<tf2_ros::Buffer> tf_;
   std::shared_ptr<tf2_ros::MessageFilter<sensor_msgs::msg::LaserScan>> laser_scan_filter_;
   std::shared_ptr<tf2_ros::TransformListener> tfl_;
