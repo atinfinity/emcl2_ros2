@@ -142,12 +142,17 @@ TEST_F(Emcl2TfTest, destroy_active_node_with_scans_pending_in_filter)
 TEST_F(Emcl2TfTest, expired_scan_is_dropped_and_fresh_scan_is_processed)
 {
   // Keep the global /tf and /tf_static so a listener that runs on its own
-  // node receives the transforms as well.
+  // node receives the transforms as well, and use frames nothing else
+  // publishes.
   const auto options = rclcpp::NodeOptions()
     .arguments({"--ros-args", "-r", "__ns:=/emcl2_tf_test"})
     .parameter_overrides({
       rclcpp::Parameter("transform_tolerance", 0.2),
-      rclcpp::Parameter("bond_heartbeat_period", 0.0)});
+      rclcpp::Parameter("bond_heartbeat_period", 0.0),
+      rclcpp::Parameter("global_frame_id", "emcl2_tf_test_map"),
+      rclcpp::Parameter("odom_frame_id", "emcl2_tf_test_odom"),
+      rclcpp::Parameter("footprint_frame_id", "emcl2_tf_test_footprint"),
+      rclcpp::Parameter("base_frame_id", "emcl2_tf_test_base")});
   auto node = std::make_shared<EMcl2Node>(options);
   auto probe = std::make_shared<rclcpp::Node>("probe", "/emcl2_tf_test");
   auto map_pub = probe->create_publisher<nav_msgs::msg::OccupancyGrid>(
@@ -161,7 +166,7 @@ TEST_F(Emcl2TfTest, expired_scan_is_dropped_and_fresh_scan_is_processed)
     "/tf", tf2_ros::DynamicListenerQoS(),
     [&estimates](tf2_msgs::msg::TFMessage::ConstSharedPtr message) {
       for (const auto & transform : message->transforms) {
-        if (transform.header.frame_id == "map") {
+        if (transform.header.frame_id == "emcl2_tf_test_map") {
           estimates.emplace_back(transform.header.stamp);
         }
       }
@@ -194,7 +199,7 @@ TEST_F(Emcl2TfTest, expired_scan_is_dropped_and_fresh_scan_is_processed)
   map_pub->publish(map);
 
   sensor_msgs::msg::LaserScan scan;
-  scan.header.frame_id = "base_link";
+  scan.header.frame_id = "emcl2_tf_test_base";
   scan.range_max = 10.0;
   scan.ranges = {1.0F};
   const auto expired_stamp = probe->now();
@@ -204,8 +209,8 @@ TEST_F(Emcl2TfTest, expired_scan_is_dropped_and_fresh_scan_is_processed)
   EXPECT_FALSE(spin_until([&]() {return !estimates.empty();}, 1s));
 
   geometry_msgs::msg::TransformStamped odom;
-  odom.header.frame_id = "odom";
-  odom.child_frame_id = "base_footprint";
+  odom.header.frame_id = "emcl2_tf_test_odom";
+  odom.child_frame_id = "emcl2_tf_test_footprint";
   odom.transform.rotation.w = 1.0;
   auto base = odom;
   base.header.frame_id = odom.child_frame_id;
