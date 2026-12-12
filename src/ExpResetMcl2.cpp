@@ -71,7 +71,9 @@ void ExpResetMcl2::sensorUpdate(double lidar_x, double lidar_y, double lidar_t, 
     return;
   }
 
-  applyLikelihood(scan);
+  // Decide k once so both evaluations of this scan use the same value.
+  const double k = effectiveLikelihoodExponent();
+  applyLikelihood(scan, k);
 
   alpha_ = nonPenetrationRate(static_cast<int>(particles_.size() * extraction_rate_), map_.get(),
       scan);
@@ -79,13 +81,25 @@ void ExpResetMcl2::sensorUpdate(double lidar_x, double lidar_y, double lidar_t, 
   if (enable_expansion_resetting_ && alpha_ < alpha_threshold_) {
     RCLCPP_INFO(rclcpp::get_logger("emcl2_node"), "RESET");
     expansionReset();
-    applyLikelihood(scan);
+    applyLikelihood(scan, k);
   }
 
   if (normalizeBelief() > 0.000001) {
     resampling();
   } else {
     resetWeight();
+  }
+
+  if (global_localizing_) {
+    const double spread = positionSpread();
+    updateGlobalLocalizationState();
+    if (!global_localizing_) {
+      RCLCPP_INFO(
+        rclcpp::get_logger("emcl2_node"),
+        "Global localization converged (position spread %f m < %f m); "
+        "likelihood_exponent %f is now in effect",
+        spread, global_converged_stddev_, likelihood_exponent_);
+    }
   }
 
   processed_seq_ = scan_.seq_;
@@ -133,10 +147,10 @@ void ExpResetMcl2::expansionReset(void)
   }
 }
 
-void ExpResetMcl2::applyLikelihood(Scan & scan)
+void ExpResetMcl2::applyLikelihood(Scan & scan, double k)
 {
   const int num = static_cast<int>(particles_.size());
-  if (likelihood_exponent_ == 1.0) {
+  if (k == 1.0) {
 #ifdef _OPENMP
     #pragma omp parallel for
 #endif
@@ -161,7 +175,7 @@ void ExpResetMcl2::applyLikelihood(Scan & scan)
     lik_max = std::max(lik_max, lik[i]);
   }
   for (int i = 0; i < num; i++) {
-    particles_[i].w_ *= (lik_max > 0.0) ? std::pow(lik[i] / lik_max, likelihood_exponent_) : 0.0;
+    particles_[i].w_ *= (lik_max > 0.0) ? std::pow(lik[i] / lik_max, k) : 0.0;
   }
 }
 

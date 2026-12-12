@@ -189,8 +189,9 @@ void EMcl2Node::declareParameter()
   this->declare_parameter("enable_expansion_resetting", true);
   this->declare_parameter("estimate_largest_cluster", false);
   this->declare_parameter("phantom_obstacle_robustness", false);
-  this->declare_parameter("reset_weight_after_resampling", false);
-  this->declare_parameter("likelihood_exponent", 1.0);
+  this->declare_parameter("reset_weight_after_resampling", true);
+  this->declare_parameter("likelihood_exponent", 6.0);
+  this->declare_parameter("global_localization_converged_stddev", 0.3);
 
   this->declare_parameter("odom_fw_dev_per_fw", 0.19);
   this->declare_parameter("odom_fw_dev_per_rot", 0.0001);
@@ -346,13 +347,17 @@ void EMcl2Node::initPF(void)
   this->get_parameter("phantom_obstacle_robustness", phantom_robust);
   pf_->setPhantomRobustness(phantom_robust);
 
-  bool reset_weight = false;
+  bool reset_weight = true;
   this->get_parameter("reset_weight_after_resampling", reset_weight);
   pf_->setResetWeightAfterResampling(reset_weight);
 
-  double likelihood_exponent = 1.0;
+  double likelihood_exponent = 6.0;
   this->get_parameter("likelihood_exponent", likelihood_exponent);
   pf_->setLikelihoodExponent(likelihood_exponent);
+
+  double global_converged_stddev = 0.3;
+  this->get_parameter("global_localization_converged_stddev", global_converged_stddev);
+  pf_->setGlobalLocalizationConvergedStddev(global_converged_stddev);
 
   init_pf_ = true;
 }

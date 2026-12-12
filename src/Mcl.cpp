@@ -70,6 +70,35 @@ void Mcl::setLikelihoodExponent(double k)
   likelihood_exponent_ = k;
 }
 
+double Mcl::effectiveLikelihoodExponent(void) const
+{
+  return global_localizing_ ? 1.0 : likelihood_exponent_;
+}
+
+double Mcl::positionSpread(void) const
+{
+  if (particles_.empty()) {
+    return 0.0;
+  }
+  double sx = 0.0, sy = 0.0, sxx = 0.0, syy = 0.0;
+  for (const auto & p : particles_) {
+    sx += p.p_.x_;
+    sy += p.p_.y_;
+    sxx += p.p_.x_ * p.p_.x_;
+    syy += p.p_.y_ * p.p_.y_;
+  }
+  const double n = static_cast<double>(particles_.size());
+  const double var = (sxx / n - (sx / n) * (sx / n)) + (syy / n - (sy / n) * (sy / n));
+  return std::sqrt(std::max(var, 0.0));
+}
+
+void Mcl::updateGlobalLocalizationState(void)
+{
+  if (global_localizing_ && positionSpread() < global_converged_stddev_) {
+    global_localizing_ = false;
+  }
+}
+
 void Mcl::resampling(void)
 {
   std::vector<double> accum;
@@ -316,6 +345,7 @@ void Mcl::initialize(double x, double y, double t)
     p.p_ = new_pose;
   }
 
+  global_localizing_ = false;
   resetWeight();
 }
 
@@ -398,6 +428,7 @@ bool Mcl::initialize(double x, double y, double t, const std::array<double, 9> &
     p.p_.t_ = normalizeAngle(t + L[6] * z0 + L[7] * z1 + L[8] * z2);
   }
 
+  global_localizing_ = false;
   resetWeight();
   return true;
 }
@@ -410,6 +441,14 @@ void Mcl::simpleReset(void)
   for (size_t i = 0; i < poses.size(); i++) {
     particles_[i].p_ = poses[i];
     particles_[i].w_ = 1.0 / particles_.size();
+  }
+  global_localizing_ = global_converged_stddev_ > 0.0;
+  if (global_localizing_) {
+    RCLCPP_INFO(
+      rclcpp::get_logger("emcl2_node"),
+      "Global localization started; likelihood_exponent 1 is used until the position spread "
+      "falls below %f m",
+      global_converged_stddev_);
   }
 }
 

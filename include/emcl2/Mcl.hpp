@@ -88,6 +88,15 @@ public:
   // k = 1 keeps the plain likelihood. Non-positive values fall back to 1.
   void setLikelihoodExponent(double k);
 
+  // Global localization mode. simpleReset() enters it; it ends at the first
+  // update in which the spread of the particle positions falls below this
+  // threshold [m]. While it is on, effectiveLikelihoodExponent() is 1 instead
+  // of likelihood_exponent_, so a sharp exponent cannot lock onto a wrong mode
+  // while the particles are still scattered over the whole map. A value <= 0
+  // disables the mode.
+  void setGlobalLocalizationConvergedStddev(double v) {global_converged_stddev_ = v;}
+  bool isGlobalLocalizing(void) const {return global_localizing_;}
+
   void simpleReset(void);
   void clearProcessedScan(void) {processed_seq_ = -1;}
 
@@ -112,6 +121,14 @@ protected:
   bool phantom_robust_ = false;
   bool reset_weight_after_resampling_ = false;
   double likelihood_exponent_ = 1.0;
+  bool global_localizing_ = false;
+  double global_converged_stddev_ = 0.3;
+  // k used by the sensor update: 1 in the global localization mode, otherwise likelihood_exponent_.
+  double effectiveLikelihoodExponent(void) const;
+  // sqrt(var_x + var_y) over all particles (unweighted).
+  double positionSpread(void) const;
+  // Leaves the global localization mode once positionSpread() is below the threshold.
+  void updateGlobalLocalizationState(void);
   // Collect the particles belonging to the densest spatial cluster.
   void largestClusterParticles(std::vector<const Particle *> & out);
 
