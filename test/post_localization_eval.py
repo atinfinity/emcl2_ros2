@@ -133,12 +133,69 @@ def _delta(a, b, prec):
     return f'{a - b:+.{prec}f}'
 
 
-def ape_table(runs, baseline):
+def read_mismatch(out):
+    """Parse OUTPUT_DIR/mismatch.txt (key=value lines) into a dict, or None if absent."""
+    try:
+        with open(os.path.join(out, 'mismatch.txt')) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    info = {}
+    for line in lines:
+        key, sep, val = line.partition('=')
+        if sep:
+            info[key.strip()] = val.strip()
+    return info
+
+
+def _sides(info):
+    side = (info or {}).get('side', '')
+    return ['world', 'map'] if side == 'both' else [side] if side in ('world', 'map') else []
+
+
+def difference_cell(info):
+    """One-line summary of a mismatch run for the table (n/a without mismatch.txt)."""
+    sides = _sides(info)
+    if not sides:
+        return 'n/a'
+    counts = [len([r for r in info.get(f'{s}_rects', '').split(';') if r]) for s in sides]
+    beams = [info.get(f'{s}_affected_beams', 'n/a') for s in sides]
+    if len(sides) == 1:
+        return f'{counts[0]} slabs, {sides[0]} only, {beams[0]} of beams'
+    return (f'{counts[0]} + {counts[1]} slabs, world and map, '
+            f'{beams[0]} / {beams[1]} of beams')
+
+
+def mismatch_details(runs):
+    """Collapsed <details> listing the slab coordinates of each mismatch run ('' if none)."""
+    lines = []
+    for label, out in runs:
+        info = read_mismatch(out)
+        sides = _sides(info)
+        if not sides:
+            continue
+        circle = f' (arc circle cx,cy,r = {info["circle"]})' if 'circle' in info else ''
+        lines.append(f'**{label or shape_of(out)}**{circle}\n')
+        for s in sides:
+            name = f'{s}_only' if len(sides) == 1 else s
+            lines.append(f'- {name} slabs (x,y,sx,sy): `{info.get(f"{s}_rects", "n/a")}`')
+            lines.append(f'  - gap to circle [m]: {info.get(f"{s}_gaps", "n/a")}'
+                         f' (min {info.get(f"{s}_min_gap", "n/a")},'
+                         f' ok={info.get(f"{s}_gap_ok", "n/a")})')
+        lines.append('')
+    if not lines:
+        return ''
+    return ('<details><summary>Mismatch slab coordinates</summary>\n\n'
+            + '\n'.join(lines) + '\n</details>\n')
+
+
+def ape_table(runs, baseline, with_difference=False):
     """Markdown table: this run vs the jazzy baseline for each trajectory shape."""
     rows = [
-        '| shape | trans rmse (m) | jazzy | delta '
+        '| shape ' + ('| Difference ' if with_difference else '')
+        + '| trans rmse (m) | jazzy | delta '
         '| rot rmse (deg) | jazzy | delta | rot max (deg) | jazzy | delta |',
-        '|---|---|---|---|---|---|---|---|---|---|',
+        '|---|' + ('---|' if with_difference else '') + '---|---|---|---|---|---|---|---|---|',
     ]
     for _, out in runs:
         shape = shape_of(out)
@@ -150,7 +207,8 @@ def ape_table(runs, baseline):
             c = cur[kind].get(key)
             b = base.get(kind, {}).get(key)
             cells += [_cell(c, prec), _cell(b, prec), _delta(c, b, prec)]
-        rows.append(f'| {shape} | ' + ' | '.join(cells) + ' |')
+        diff = f'{difference_cell(read_mismatch(out))} | ' if with_difference else ''
+        rows.append(f'| {shape} | {diff}' + ' | '.join(cells) + ' |')
     return '\n'.join(rows) + '\n'
 
 
@@ -370,9 +428,8 @@ def main():
     if mismatch:
         table += (
             '### Map/world mismatch (arcs path)\n\n'
-            'Case = where the same three boxes are placed (world only or map only); '
-            'the arcs row above is the matched-map reference.\n\n'
-            + ape_table(mismatch, baseline) + '\n')
+            + ape_table(mismatch, baseline, with_difference=True) + '\n'
+            + mismatch_details(mismatch))
 
     summary = os.environ.get('GITHUB_STEP_SUMMARY')
     if summary:
