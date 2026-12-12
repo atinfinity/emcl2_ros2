@@ -56,7 +56,7 @@ emcl2 localizing a TurtleBot3 driven by Nav2 through the `tb3_sandbox` world in 
 This node calculates the alpha value with a different algorithm than `emcl_node` in [ryuichiueda/emcl](https://github.com/ryuichiueda/emcl). This node counts the particles that make lasers penetrate occupancy cells. Specifically, this node chooses some particles at a rate of `extraction_rate` and checks each of them with the following procedure:
 
 * maps a set of laser scan on the occupancy grid map based on the pose of the particle
-* judges the pose of the particle as wrong if consecutive sampled lasers (every `scan_increment`-th beam, with no invalid or non-penetrating beam in between) penetrate occupancy grids over an angular span of at least `range_threshold`[rad], measured between the first and last beam of the run
+* judges the pose of the particle as wrong if consecutive sampled lasers (every `scan_increment`-th beam, with no invalid or non-penetrating sampled beam in between) penetrate occupancy grids over an angular span of at least `range_threshold`[rad], measured between the first and last beam of the run
 
 If the rate of the wrong particles is greater than `alpha_threshold`, the node invokes a reset. 
 
