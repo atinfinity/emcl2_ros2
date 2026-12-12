@@ -17,7 +17,9 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <vector>
@@ -247,6 +249,138 @@ TEST(MclTest, initializeResetsParticles)
     EXPECT_DOUBLE_EQ(p.p_.t_, -0.5);
     EXPECT_DOUBLE_EQ(p.w_, 0.1);
   }
+}
+
+namespace
+{
+// Sample mean and covariance of (x, y, yaw). yaw is taken relative to ref_yaw
+// (wrapped to (-pi, pi]) so a mean near +-pi needs no circular statistics.
+void sampleStats(
+  const std::vector<emcl2::Particle> & ps, double ref_yaw, std::array<double, 3> & mean,
+  std::array<double, 9> & cov)
+{
+  mean = {0, 0, 0};
+  cov = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+  auto v = [&](const emcl2::Particle & p) {
+      return std::array<double, 3>{p.p_.x_, p.p_.y_, std::remainder(p.p_.t_ - ref_yaw, 2 * M_PI)};
+    };
+  for (const auto & p : ps) {
+    auto a = v(p);
+    for (int i = 0; i < 3; i++) {
+      mean[i] += a[i] / ps.size();
+    }
+  }
+  for (const auto & p : ps) {
+    auto a = v(p);
+    for (int i = 0; i < 3; i++) {
+      for (int j = 0; j < 3; j++) {
+        cov[3 * i + j] += (a[i] - mean[i]) * (a[j] - mean[j]) / (ps.size() - 1);
+      }
+    }
+  }
+}
+
+void expectSampledFrom(double mx, double my, double mt, const std::array<double, 9> & cov)
+{
+  const int n = 20000;
+  auto pf = makePf(n, emcl2::Pose(0, 0, 0));
+  ASSERT_TRUE(pf->initialize(mx, my, mt, cov));
+
+  for (const auto & p : pf->particles_) {
+    EXPECT_GT(p.p_.t_, -M_PI);
+    EXPECT_LE(p.p_.t_, M_PI);
+    EXPECT_DOUBLE_EQ(p.w_, 1.0 / n);
+  }
+
+  std::array<double, 3> mean;
+  std::array<double, 9> sc;
+  sampleStats(pf->particles_, mt, mean, sc);
+  EXPECT_NEAR(mean[0], mx, 0.02);
+  EXPECT_NEAR(mean[1], my, 0.02);
+  EXPECT_NEAR(mean[2], 0.0, 0.02);
+  for (int i = 0; i < 3; i++) {
+    for (int j = 0; j < 3; j++) {
+      // 10 % of the true value; for off-diagonals, 10 % of sqrt(var_i * var_j)
+      const double tol = 0.1 * std::sqrt(cov[4 * i] * cov[4 * j]);
+      EXPECT_NEAR(sc[3 * i + j], cov[3 * i + j], tol) << i << "," << j;
+    }
+  }
+}
+}  // namespace
+
+TEST(MclTest, initializeWithCovarianceSamplesGaussian)
+{
+  // std devs 0.5 m, 0.4 m, 0.3 rad; correlations xy 0.6, xt 0.3, yt -0.4
+  const double sx = 0.5, sy = 0.4, st = 0.3;
+  const std::array<double, 9> cov = {
+    sx * sx, 0.6 * sx * sy, 0.3 * sx * st,
+    0.6 * sx * sy, sy * sy, -0.4 * sy * st,
+    0.3 * sx * st, -0.4 * sy * st, st * st};
+  expectSampledFrom(0.3, -0.2, 0.5, cov);
+}
+
+TEST(MclTest, initializeWithCovarianceWrapsYawNearPi)
+{
+  const double sx = 0.5, sy = 0.4, st = 0.3;
+  const std::array<double, 9> cov = {
+    sx * sx, 0.6 * sx * sy, 0.0,
+    0.6 * sx * sy, sy * sy, 0.0,
+    0.0, 0.0, st * st};
+  expectSampledFrom(0.0, 0.0, M_PI - 0.05, cov);
+  expectSampledFrom(0.0, 0.0, -M_PI + 0.05, cov);
+}
+
+TEST(MclTest, initializeWithInvalidCovarianceKeepsParticles)
+{
+  const double nan = std::nan("");
+  const double inf = std::numeric_limits<double>::infinity();
+  const std::array<double, 9> bad[] = {
+    {nan, 0, 0, 0, 1, 0, 0, 0, 1},
+    {1, 0, 0, 0, 1, 0, 0, 0, inf},
+    {1, 0.5, 0, 0.1, 1, 0, 0, 0, 1},  // asymmetric
+    {1, 2, 0, 2, 1, 0, 0, 0, 1},      // eigenvalue -1
+    {-1, 0, 0, 0, 1, 0, 0, 0, 1},     // negative variance
+  };
+  for (const auto & c : bad) {
+    auto pf = makePf(10, emcl2::Pose(0.3, 0.4, 0.5));
+    pf->particles_[3].p_ = emcl2::Pose(1.0, 2.0, 3.0);
+    pf->particles_[3].w_ = 0.5;
+    EXPECT_FALSE(pf->initialize(0.7, 0.8, -0.5, c));
+    for (size_t i = 0; i < pf->particles_.size(); i++) {
+      const auto & p = pf->particles_[i];
+      EXPECT_DOUBLE_EQ(p.p_.x_, i == 3 ? 1.0 : 0.3);
+      EXPECT_DOUBLE_EQ(p.p_.y_, i == 3 ? 2.0 : 0.4);
+      EXPECT_DOUBLE_EQ(p.p_.t_, i == 3 ? 3.0 : 0.5);
+      EXPECT_DOUBLE_EQ(p.w_, i == 3 ? 0.5 : 0.1);
+    }
+  }
+}
+
+TEST(MclTest, initializeWithZeroCovarianceMatchesPlainInitialize)
+{
+  auto pf = makePf(10, emcl2::Pose(0.3, 0.4, 0.5));
+  EXPECT_TRUE(pf->initialize(0.7, 0.8, -0.5, std::array<double, 9>{}));
+  for (const auto & p : pf->particles_) {
+    EXPECT_DOUBLE_EQ(p.p_.x_, 0.7);
+    EXPECT_DOUBLE_EQ(p.p_.y_, 0.8);
+    EXPECT_DOUBLE_EQ(p.p_.t_, -0.5);
+    EXPECT_DOUBLE_EQ(p.w_, 0.1);
+  }
+}
+
+TEST(MclTest, initializeAcceptsSemiDefiniteCovariance)
+{
+  // yaw variance 0: only x and y spread
+  auto pf = makePf(1000, emcl2::Pose(0, 0, 0));
+  EXPECT_TRUE(pf->initialize(0.0, 0.0, 0.4, {0.04, 0.01, 0, 0.01, 0.04, 0, 0, 0, 0}));
+  bool spread = false;
+  for (const auto & p : pf->particles_) {
+    EXPECT_DOUBLE_EQ(p.p_.t_, 0.4);
+    spread = spread || p.p_.x_ != 0.0;
+  }
+  EXPECT_TRUE(spread);
+  // a zero pivot with a non-zero off-diagonal is not semi-definite
+  EXPECT_FALSE(pf->initialize(0.0, 0.0, 0.0, {0, 0.1, 0, 0.1, 1, 0, 0, 0, 1}));
 }
 
 // The MemoryLifecycleTest cases exercise construction, copy and destruction

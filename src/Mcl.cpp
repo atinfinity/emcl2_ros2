@@ -16,6 +16,8 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "emcl2/Mcl.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <map>
@@ -300,6 +302,89 @@ void Mcl::initialize(double x, double y, double t)
   }
 
   resetWeight();
+}
+
+bool Mcl::covarianceToCholesky(const std::array<double, 9> & cov, std::array<double, 9> & L)
+{
+  const double eps = 1e-9;
+  for (double v : cov) {
+    if (!std::isfinite(v)) {
+      return false;
+    }
+  }
+  for (int i = 0; i < 3; i++) {
+    for (int j = i + 1; j < 3; j++) {
+      const double a = cov[3 * i + j], b = cov[3 * j + i];
+      if (std::fabs(a - b) > eps * std::max(1.0, std::max(std::fabs(a), std::fabs(b)))) {
+        return false;
+      }
+    }
+  }
+
+  std::array<double, 9> l = {0, 0, 0, 0, 0, 0, 0, 0, 0};
+  for (int j = 0; j < 3; j++) {
+    double d = cov[3 * j + j];
+    for (int k = 0; k < j; k++) {
+      d -= l[3 * j + k] * l[3 * j + k];
+    }
+    if (d < -eps) {
+      return false;
+    }
+    if (d <= eps) {
+      // (Nearly) zero pivot: this axis has no spread. The rest of the column
+      // must vanish too, otherwise the matrix is not positive semi-definite.
+      for (int i = j + 1; i < 3; i++) {
+        double r = cov[3 * i + j];
+        for (int k = 0; k < j; k++) {
+          r -= l[3 * i + k] * l[3 * j + k];
+        }
+        if (std::fabs(r) > eps) {
+          return false;
+        }
+      }
+      continue;
+    }
+    l[3 * j + j] = std::sqrt(d);
+    for (int i = j + 1; i < 3; i++) {
+      double r = cov[3 * i + j];
+      for (int k = 0; k < j; k++) {
+        r -= l[3 * i + k] * l[3 * j + k];
+      }
+      l[3 * i + j] = r / l[3 * j + j];
+    }
+  }
+  L = l;
+  return true;
+}
+
+bool Mcl::initialize(double x, double y, double t, const std::array<double, 9> & cov)
+{
+  std::array<double, 9> L;
+  if (!covarianceToCholesky(cov, L)) {
+    return false;
+  }
+
+  bool all_zero = true;
+  for (double v : cov) {
+    if (v != 0.0) {
+      all_zero = false;
+    }
+  }
+  if (all_zero) {
+    initialize(x, y, t);
+    return true;
+  }
+
+  std::normal_distribution<double> nd(0.0, 1.0);
+  for (auto & p : particles_) {
+    const double z0 = nd(rng_), z1 = nd(rng_), z2 = nd(rng_);
+    p.p_.x_ = x + L[0] * z0;
+    p.p_.y_ = y + L[3] * z0 + L[4] * z1;
+    p.p_.t_ = normalizeAngle(t + L[6] * z0 + L[7] * z1 + L[8] * z2);
+  }
+
+  resetWeight();
+  return true;
 }
 
 void Mcl::simpleReset(void)

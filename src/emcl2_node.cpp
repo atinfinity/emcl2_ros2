@@ -28,7 +28,9 @@
 #include <tf2_ros/transform_broadcaster.h>
 #include <tf2_ros/transform_listener.h>
 
+#include <array>
 #include <chrono>
+#include <cmath>
 #include <memory>
 #include <type_traits>
 #include <utility>
@@ -172,6 +174,10 @@ void EMcl2Node::declareParameter()
   this->declare_parameter("initial_pose_x", 0.0);
   this->declare_parameter("initial_pose_y", 0.0);
   this->declare_parameter("initial_pose_a", 0.0);
+  // Variances (not standard deviations) of the initial pose: m^2, m^2, rad^2.
+  this->declare_parameter("initial_cov_xx", 0.0);
+  this->declare_parameter("initial_cov_yy", 0.0);
+  this->declare_parameter("initial_cov_aa", 0.0);
 
   this->declare_parameter("num_particles", 500);
   this->declare_parameter("alpha_threshold", 0.5);
@@ -314,6 +320,22 @@ void EMcl2Node::initPF(void)
           init_pose, num_particles, scan, om, map, alpha_th, ex_rad_pos, ex_rad_ori,
           extraction_rate, range_threshold, sensor_reset, enable_expansion_resetting));
 
+  // Spread the initial particles if a covariance is configured. All zero keeps
+  // the single-point placement made by the constructor (no random numbers drawn).
+  std::array<double, 9> init_cov = {};
+  this->get_parameter("initial_cov_xx", init_cov[0]);
+  this->get_parameter("initial_cov_yy", init_cov[4]);
+  this->get_parameter("initial_cov_aa", init_cov[8]);
+  if (init_cov[0] != 0.0 || init_cov[4] != 0.0 || init_cov[8] != 0.0) {
+    if (!pf_->initialize(init_pose.x_, init_pose.y_, init_pose.t_, init_cov)) {
+      RCLCPP_ERROR(
+        get_logger(),
+        "Invalid initial_cov_xx/yy/aa (%g, %g, %g): they must be finite and non-negative "
+        "variances. Placing all particles at the initial pose.",
+        init_cov[0], init_cov[4], init_cov[8]);
+    }
+  }
+
   bool estimate_largest_cluster = false;
   this->get_parameter("estimate_largest_cluster", estimate_largest_cluster);
   pf_->setEstimateLargestCluster(estimate_largest_cluster);
@@ -373,15 +395,32 @@ void EMcl2Node::cbScan(const sensor_msgs::msg::LaserScan::ConstSharedPtr msg)
   }
 }
 
-void EMcl2Node::setInitialPose(double x, double y, double t)
+std::array<double, 9> EMcl2Node::covarianceFromMsg(const std::array<double, 36> & c)
+{
+  // Row-major 6x6 over (x, y, z, roll, pitch, yaw): keep x, y and yaw.
+  return {c[0], c[1], c[5], c[6], c[7], c[11], c[30], c[31], c[35]};
+}
+
+void EMcl2Node::setInitialPose(double x, double y, double t, const std::array<double, 9> & cov)
 {
   std::lock_guard<std::mutex> lock(state_mutex_);
+  std::array<double, 9> chol;
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(t) ||
+    !Mcl::covarianceToCholesky(cov, chol))
+  {
+    RCLCPP_WARN(
+      get_logger(),
+      "Ignoring the initial pose: the pose or covariance is not finite, not symmetric, "
+      "or not positive semi-definite.");
+    return;
+  }
   init_x_ = x;
   init_y_ = y;
   init_t_ = t;
+  init_cov_ = cov;
   if (!initialpose_receive_) {
     if (scan_receive_ && map_receive_) {
-      pf_->initialize(init_x_, init_y_, init_t_);
+      pf_->initialize(init_x_, init_y_, init_t_, init_cov_);
       initialpose_receive_ = true;
     } else {
       if (!scan_receive_) {
@@ -407,7 +446,7 @@ void EMcl2Node::initialPoseReceived(
   RCLCPP_INFO(get_logger(), "Run receiveInitialPose");
   setInitialPose(
           msg->pose.pose.position.x, msg->pose.pose.position.y,
-          tf2::getYaw(msg->pose.pose.orientation));
+          tf2::getYaw(msg->pose.pose.orientation), covarianceFromMsg(msg->pose.covariance));
 }
 
 void EMcl2Node::cbSetInitialPose(
@@ -417,7 +456,8 @@ void EMcl2Node::cbSetInitialPose(
   RCLCPP_INFO(get_logger(), "Run set_initial_pose service");
   setInitialPose(
           req->pose.pose.pose.position.x, req->pose.pose.pose.position.y,
-          tf2::getYaw(req->pose.pose.pose.orientation));
+          tf2::getYaw(req->pose.pose.pose.orientation),
+          covarianceFromMsg(req->pose.pose.covariance));
 }
 
 void EMcl2Node::cbNomotionUpdate(
@@ -443,7 +483,7 @@ void EMcl2Node::updateFromScan()
 {
   if (init_pf_) {
     if (init_request_) {
-      pf_->initialize(init_x_, init_y_, init_t_);
+      pf_->initialize(init_x_, init_y_, init_t_, init_cov_);
       init_request_ = false;
     } else if (simple_reset_request_) {
       pf_->simpleReset();
