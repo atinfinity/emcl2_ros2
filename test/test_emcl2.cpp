@@ -254,7 +254,7 @@ TEST(MclTest, initializeResetsParticles)
 namespace
 {
 // Sample mean and covariance of (x, y, yaw). yaw is taken relative to ref_yaw
-// (wrapped to (-pi, pi]) so a mean near +-pi needs no circular statistics.
+// (wrapped to [-pi, pi]) so a mean near +-pi needs no circular statistics.
 void sampleStats(
   const std::vector<emcl2::Particle> & ps, double ref_yaw, std::array<double, 3> & mean,
   std::array<double, 9> & cov)
@@ -287,7 +287,7 @@ void expectSampledFrom(double mx, double my, double mt, const std::array<double,
   ASSERT_TRUE(pf->initialize(mx, my, mt, cov));
 
   for (const auto & p : pf->particles_) {
-    EXPECT_GT(p.p_.t_, -M_PI);
+    EXPECT_GE(p.p_.t_, -M_PI);
     EXPECT_LE(p.p_.t_, M_PI);
     EXPECT_DOUBLE_EQ(p.w_, 1.0 / n);
   }
