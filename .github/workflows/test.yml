@@ -334,13 +334,13 @@ jobs:
             "Wrong initial pose (B)=$GITHUB_WORKSPACE/recovery/recovery_b"
         shell: bash
 
-  # TEMPORARY (revert before merge). Injection-guard sweep, recovery B only.
-  # C0: jazzy code, N=0 x 10; C25: jazzy code, N=25 x 30; T: PR head, N=25 x 30
-  # (70 jobs). The jazzy arms overlay include/src/test from 4e7a299 (the
-  # jazzy tip) on this checkout; the workflow and the parameter files stay
-  # those of the PR head.
-  sweep-g:
-    name: sweep-g (${{ matrix.arm }}, ${{ matrix.rep }})
+  # TEMPORARY (revert before merge). Stage 2 of the injection-guard sweep.
+  # Both arms use N=25. C25: jazzy code; T: PR head. Per arm: recovery A x5,
+  # localization full/arcs/spin/unmapped/odom x3, phantom x5 (25 jobs; 50 total).
+  # The jazzy arm overlays include/src/test from 4e7a299 (the jazzy tip) on
+  # this checkout; the workflow and the parameter files stay those of the PR head.
+  sweep-h:
+    name: sweep-h (${{ matrix.arm }}, ${{ matrix.case }}, ${{ matrix.rep }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     continue-on-error: true
@@ -348,69 +348,310 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arm: [C0, C25, T]
-        rep: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
-        exclude:
-          # C0 only needs 10 reps
-          - arm: C0
-            rep: 11
-          - arm: C0
-            rep: 12
-          - arm: C0
-            rep: 13
-          - arm: C0
-            rep: 14
-          - arm: C0
-            rep: 15
-          - arm: C0
-            rep: 16
-          - arm: C0
-            rep: 17
-          - arm: C0
-            rep: 18
-          - arm: C0
-            rep: 19
-          - arm: C0
-            rep: 20
-          - arm: C0
-            rep: 21
-          - arm: C0
-            rep: 22
-          - arm: C0
-            rep: 23
-          - arm: C0
-            rep: 24
-          - arm: C0
-            rep: 25
-          - arm: C0
-            rep: 26
-          - arm: C0
-            rep: 27
-          - arm: C0
-            rep: 28
-          - arm: C0
-            rep: 29
-          - arm: C0
-            rep: 30
         include:
-          - arm: C0
-            ref: jazzy
-            count: 0
           - arm: C25
             ref: jazzy
-            count: 25
+            case: reca
+            rep: 1
+            kind: recovery
+          - arm: C25
+            ref: jazzy
+            case: reca
+            rep: 2
+            kind: recovery
+          - arm: C25
+            ref: jazzy
+            case: reca
+            rep: 3
+            kind: recovery
+          - arm: C25
+            ref: jazzy
+            case: reca
+            rep: 4
+            kind: recovery
+          - arm: C25
+            ref: jazzy
+            case: reca
+            rep: 5
+            kind: recovery
+          - arm: C25
+            ref: jazzy
+            case: full
+            rep: 1
+            kind: localization
+          - arm: C25
+            ref: jazzy
+            case: full
+            rep: 2
+            kind: localization
+          - arm: C25
+            ref: jazzy
+            case: full
+            rep: 3
+            kind: localization
+          - arm: C25
+            ref: jazzy
+            case: arcs
+            rep: 1
+            kind: localization
+          - arm: C25
+            ref: jazzy
+            case: arcs
+            rep: 2
+            kind: localization
+          - arm: C25
+            ref: jazzy
+            case: arcs
+            rep: 3
+            kind: localization
+          - arm: C25
+            ref: jazzy
+            case: spin
+            rep: 1
+            kind: localization
+          - arm: C25
+            ref: jazzy
+            case: spin
+            rep: 2
+            kind: localization
+          - arm: C25
+            ref: jazzy
+            case: spin
+            rep: 3
+            kind: localization
+          - arm: C25
+            ref: jazzy
+            case: unmapped
+            rep: 1
+            kind: localization
+            drive_path: arcs
+            world_add_boxes: "-1.1,0.0,0.1,2.4;-1.75,0.85,1.2,0.1;-1.7,-0.95,1.1,0.1"
+          - arm: C25
+            ref: jazzy
+            case: unmapped
+            rep: 2
+            kind: localization
+            drive_path: arcs
+            world_add_boxes: "-1.1,0.0,0.1,2.4;-1.75,0.85,1.2,0.1;-1.7,-0.95,1.1,0.1"
+          - arm: C25
+            ref: jazzy
+            case: unmapped
+            rep: 3
+            kind: localization
+            drive_path: arcs
+            world_add_boxes: "-1.1,0.0,0.1,2.4;-1.75,0.85,1.2,0.1;-1.7,-0.95,1.1,0.1"
+          - arm: C25
+            ref: jazzy
+            case: phantom
+            rep: 1
+            kind: localization
+            drive_path: arcs
+            map_add_obstacles: "-1.1,0.0,0.1,2.4;-1.75,0.85,1.2,0.1;-1.7,-0.95,1.1,0.1"
+          - arm: C25
+            ref: jazzy
+            case: phantom
+            rep: 2
+            kind: localization
+            drive_path: arcs
+            map_add_obstacles: "-1.1,0.0,0.1,2.4;-1.75,0.85,1.2,0.1;-1.7,-0.95,1.1,0.1"
+          - arm: C25
+            ref: jazzy
+            case: phantom
+            rep: 3
+            kind: localization
+            drive_path: arcs
+            map_add_obstacles: "-1.1,0.0,0.1,2.4;-1.75,0.85,1.2,0.1;-1.7,-0.95,1.1,0.1"
+          - arm: C25
+            ref: jazzy
+            case: phantom
+            rep: 4
+            kind: localization
+            drive_path: arcs
+            map_add_obstacles: "-1.1,0.0,0.1,2.4;-1.75,0.85,1.2,0.1;-1.7,-0.95,1.1,0.1"
+          - arm: C25
+            ref: jazzy
+            case: phantom
+            rep: 5
+            kind: localization
+            drive_path: arcs
+            map_add_obstacles: "-1.1,0.0,0.1,2.4;-1.75,0.85,1.2,0.1;-1.7,-0.95,1.1,0.1"
+          - arm: C25
+            ref: jazzy
+            case: odom
+            rep: 1
+            kind: localization
+            drive_path: arcs
+            odom_wheel_radius_scale: "0.5"
+          - arm: C25
+            ref: jazzy
+            case: odom
+            rep: 2
+            kind: localization
+            drive_path: arcs
+            odom_wheel_radius_scale: "0.5"
+          - arm: C25
+            ref: jazzy
+            case: odom
+            rep: 3
+            kind: localization
+            drive_path: arcs
+            odom_wheel_radius_scale: "0.5"
           - arm: T
             ref: head
-            count: 25
+            case: reca
+            rep: 1
+            kind: recovery
+          - arm: T
+            ref: head
+            case: reca
+            rep: 2
+            kind: recovery
+          - arm: T
+            ref: head
+            case: reca
+            rep: 3
+            kind: recovery
+          - arm: T
+            ref: head
+            case: reca
+            rep: 4
+            kind: recovery
+          - arm: T
+            ref: head
+            case: reca
+            rep: 5
+            kind: recovery
+          - arm: T
+            ref: head
+            case: full
+            rep: 1
+            kind: localization
+          - arm: T
+            ref: head
+            case: full
+            rep: 2
+            kind: localization
+          - arm: T
+            ref: head
+            case: full
+            rep: 3
+            kind: localization
+          - arm: T
+            ref: head
+            case: arcs
+            rep: 1
+            kind: localization
+          - arm: T
+            ref: head
+            case: arcs
+            rep: 2
+            kind: localization
+          - arm: T
+            ref: head
+            case: arcs
+            rep: 3
+            kind: localization
+          - arm: T
+            ref: head
+            case: spin
+            rep: 1
+            kind: localization
+          - arm: T
+            ref: head
+            case: spin
+            rep: 2
+            kind: localization
+          - arm: T
+            ref: head
+            case: spin
+            rep: 3
+            kind: localization
+          - arm: T
+            ref: head
+            case: unmapped
+            rep: 1
+            kind: localization
+            drive_path: arcs
+            world_add_boxes: "-1.1,0.0,0.1,2.4;-1.75,0.85,1.2,0.1;-1.7,-0.95,1.1,0.1"
+          - arm: T
+            ref: head
+            case: unmapped
+            rep: 2
+            kind: localization
+            drive_path: arcs
+            world_add_boxes: "-1.1,0.0,0.1,2.4;-1.75,0.85,1.2,0.1;-1.7,-0.95,1.1,0.1"
+          - arm: T
+            ref: head
+            case: unmapped
+            rep: 3
+            kind: localization
+            drive_path: arcs
+            world_add_boxes: "-1.1,0.0,0.1,2.4;-1.75,0.85,1.2,0.1;-1.7,-0.95,1.1,0.1"
+          - arm: T
+            ref: head
+            case: phantom
+            rep: 1
+            kind: localization
+            drive_path: arcs
+            map_add_obstacles: "-1.1,0.0,0.1,2.4;-1.75,0.85,1.2,0.1;-1.7,-0.95,1.1,0.1"
+          - arm: T
+            ref: head
+            case: phantom
+            rep: 2
+            kind: localization
+            drive_path: arcs
+            map_add_obstacles: "-1.1,0.0,0.1,2.4;-1.75,0.85,1.2,0.1;-1.7,-0.95,1.1,0.1"
+          - arm: T
+            ref: head
+            case: phantom
+            rep: 3
+            kind: localization
+            drive_path: arcs
+            map_add_obstacles: "-1.1,0.0,0.1,2.4;-1.75,0.85,1.2,0.1;-1.7,-0.95,1.1,0.1"
+          - arm: T
+            ref: head
+            case: phantom
+            rep: 4
+            kind: localization
+            drive_path: arcs
+            map_add_obstacles: "-1.1,0.0,0.1,2.4;-1.75,0.85,1.2,0.1;-1.7,-0.95,1.1,0.1"
+          - arm: T
+            ref: head
+            case: phantom
+            rep: 5
+            kind: localization
+            drive_path: arcs
+            map_add_obstacles: "-1.1,0.0,0.1,2.4;-1.75,0.85,1.2,0.1;-1.7,-0.95,1.1,0.1"
+          - arm: T
+            ref: head
+            case: odom
+            rep: 1
+            kind: localization
+            drive_path: arcs
+            odom_wheel_radius_scale: "0.5"
+          - arm: T
+            ref: head
+            case: odom
+            rep: 2
+            kind: localization
+            drive_path: arcs
+            odom_wheel_radius_scale: "0.5"
+          - arm: T
+            ref: head
+            case: odom
+            rep: 3
+            kind: localization
+            drive_path: arcs
+            odom_wheel_radius_scale: "0.5"
     steps:
       - uses: actions/checkout@v5
-      - name: Checkout the jazzy tip (code for the jazzy arms)
+      - name: Checkout the jazzy tip (code for the jazzy arm)
         if: ${{ matrix.ref == 'jazzy' }}
         uses: actions/checkout@v5
         with:
           ref: 4e7a2993a9f731adb2307655317d15804f1e1284
           path: jazzy_code
-      - name: Revert the code to jazzy (jazzy arms only)
+      - name: Revert the code to jazzy (jazzy arm only)
         if: ${{ matrix.ref == 'jazzy' }}
         run: |
           for d in include src test; do
@@ -430,9 +671,10 @@ jobs:
           source /opt/ros/$ROS_DISTRO/setup.bash
           colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
         shell: bash
-      - name: Run recovery scenario b (${{ matrix.arm }}, N=${{ matrix.count }}, ${{ matrix.rep }})
+      - name: Run ${{ matrix.case }} (${{ matrix.arm }}, N=25, ${{ matrix.rep }})
         env:
-          COUNT: ${{ matrix.count }}
+          COUNT: "25"
+          KIND: ${{ matrix.kind }}
         run: |
           cd /root/ros2_ws
           source /opt/ros/$ROS_DISTRO/setup.bash
@@ -440,22 +682,43 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           export HEADLESS_RENDERING=true
           SWEEP_PARAMS=/root/ros2_ws/sweep.param.yaml
-          cp install/emcl2/share/emcl2/config/emcl2_recovery_wrong_init.param.yaml "$SWEEP_PARAMS"
+          if [ "$KIND" = recovery ]; then
+            cp install/emcl2/share/emcl2/config/emcl2_recovery.param.yaml "$SWEEP_PARAMS"
+          else
+            cp install/emcl2/share/emcl2/config/emcl2_quick_start.param.yaml "$SWEEP_PARAMS"
+          fi
           sed -i -E "s/^( *expansion_reset_escalation_count:).*/\1 $COUNT/" "$SWEEP_PARAMS"
           grep -E "^ *expansion_reset_escalation_count: $COUNT\$" "$SWEEP_PARAMS" || exit 1
-          echo "== sweep: sweep-g arm=${{ matrix.arm }} ref=${{ matrix.ref }} N=$COUNT =="
+          echo "== sweep: sweep-h arm=${{ matrix.arm }} ref=${{ matrix.ref }} case=${{ matrix.case }} N=$COUNT =="
           mkdir -p /root/ros2_ws/sweep_out
-          SCENARIO=recovery TRIGGER_GLOBAL_LOC=false \
-            PARAMS_FILE="$SWEEP_PARAMS" \
-            OUTPUT_DIR=/root/ros2_ws/sweep_out \
-            bash install/emcl2/share/emcl2/test/run_localization_eval.sh || true
+          # /alpha is recorded for the report only (not used for pass/fail)
+          export PYTHONUNBUFFERED=1
+          (ros2 topic echo --csv /alpha | while read -r v; do echo "$(date +%s.%N),$v"; done > /root/ros2_ws/sweep_out/alpha.csv) &
+          ALPHA_PID=$!
+          RC=0
+          if [ "$KIND" = recovery ]; then
+            SCENARIO=recovery TRIGGER_GLOBAL_LOC=true \
+              PARAMS_FILE="$SWEEP_PARAMS" \
+              OUTPUT_DIR=/root/ros2_ws/sweep_out \
+              bash install/emcl2/share/emcl2/test/run_localization_eval.sh || true
+          else
+            DRIVE_PATH=${{ matrix.drive_path || matrix.case }} \
+              WORLD_ADD_BOXES="${{ matrix.world_add_boxes }}" \
+              MAP_ADD_OBSTACLES="${{ matrix.map_add_obstacles }}" \
+              ODOM_WHEEL_RADIUS_SCALE="${{ matrix.odom_wheel_radius_scale }}" \
+              PARAMS_FILE="$SWEEP_PARAMS" \
+              OUTPUT_DIR=/root/ros2_ws/sweep_out \
+              bash install/emcl2/share/emcl2/test/run_localization_eval.sh || RC=$?
+          fi
+          kill "$ALPHA_PID" 2>/dev/null || true
           echo "escalation started: $(grep -c 'Expansion reset escalation started' /root/ros2_ws/sweep_out/bringup.log || true)"
           echo "injection guard lines: $(grep -c -i 'tempering\|likelihood exponent' /root/ros2_ws/sweep_out/bringup.log || true)"
+          exit $RC
         shell: bash
       - name: Upload results (bringup.log keeps the injection and guard INFO lines)
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: sweep-g-${{ matrix.arm }}-${{ matrix.rep }}
+          name: sweep-h-${{ matrix.arm }}-${{ matrix.case }}-${{ matrix.rep }}
           path: /root/ros2_ws/sweep_out/
           if-no-files-found: warn
