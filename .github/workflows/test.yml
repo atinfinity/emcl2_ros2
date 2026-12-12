@@ -97,6 +97,7 @@ jobs:
   # To add a mismatch case: add an include element (drive_path plus
   # world_add_boxes and/or map_add_obstacles) and one --mismatch argument.
   localization:
+    name: localization (${{ matrix.shape }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     continue-on-error: ${{ matrix.informational == true }}
