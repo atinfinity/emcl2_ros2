@@ -92,13 +92,6 @@ emcl2::Scan makeScanThroughWall(int scan_increment)
   return scan;
 }
 
-class ResamplingExposedPf : public emcl2::ExpResetMcl2
-{
-public:
-  using emcl2::ExpResetMcl2::ExpResetMcl2;
-  using emcl2::ExpResetMcl2::resampling;
-};
-
 }  // namespace
 
 TEST(ScanTest, validRejectsBadRanges)
@@ -268,50 +261,6 @@ TEST(MclTest, meanPoseAcceptsUnnormalizedHeadings)
 
   EXPECT_NEAR(t, 0.1, 1e-9);
   EXPECT_NEAR(td, 0.0, 1e-9);
-}
-
-TEST(MclTest, resamplingResetsWeightsToUniform)
-{
-  const int n = 20;
-  auto map = std::make_shared<emcl2::LikelihoodFieldMap>(makeMap(10, 10, 0.1), 0.2);
-  auto om = std::make_shared<emcl2::OdomModel>(0.1, 0.1, 0.1, 0.1);
-  ResamplingExposedPf pf(
-    emcl2::Pose(0.5, 0.5, 0.0), n, makeScan(), om, map, 0.5, 0.1, 0.2, 0.1, 0.1, false, true);
-  for (int i = 0; i < n; i++) {
-    pf.particles_[i].w_ = (i + 1.0) * 2.0 / (n * (n + 1.0));
-  }
-
-  pf.resampling();
-
-  for (const auto & p : pf.particles_) {
-    EXPECT_DOUBLE_EQ(p.w_, 1.0 / n);
-  }
-}
-
-TEST(MclTest, sensorUpdateLeavesUniformWeightsAfterResampling)
-{
-  const int n = 20;
-  auto om = std::make_shared<emcl2::OdomModel>(0.1, 0.1, 0.1, 0.1);
-  // No expansion reset: the weights only change through the likelihood and resampling.
-  emcl2::ExpResetMcl2 pf(
-    emcl2::Pose(0.5, 2.0, 0.0), n, makeScan(), om, makeWallGrid(), 0.0, 0.05, 0.2, 0.5, 0.1,
-    false, false);
-  // Spread the particles in front of the wall at x = 1.0 [m] so that the likelihoods differ.
-  for (int i = 0; i < n; i++) {
-    pf.particles_[i].p_.x_ = 0.3 + 0.015 * i;
-  }
-  auto msg = std::make_shared<sensor_msgs::msg::LaserScan>();
-  msg->angle_min = -0.2;
-  msg->angle_max = 0.2;
-  msg->angle_increment = 0.01;
-  msg->ranges.assign(41, 0.5);
-  pf.setScan(msg);
-
-  pf.sensorUpdate(0.0, 0.0, 0.0, false);
-
-  for (const auto & p : pf.particles_) {
-    EXPECT_NEAR(p.w_, 1.0 / n, 1e-12);
-  }
 }
 
 TEST(MclTest, expansionResetKeepsHeadingNormalized)

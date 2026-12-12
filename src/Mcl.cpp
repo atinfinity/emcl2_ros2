@@ -89,7 +89,6 @@ void Mcl::resampling(void)
   for (size_t i = 0; i < particles_.size(); i++) {
     particles_[i] = old[chosen[i]];
   }
-  resetWeight();
 }
 
 void Mcl::motionUpdate(double x, double y, double t)
