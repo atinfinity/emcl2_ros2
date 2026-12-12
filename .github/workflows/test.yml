@@ -97,6 +97,15 @@ jobs:
   # add_map_obstacles.py --coverage, also shown in mismatch.txt and the PR
   # comment). Chosen as the strongest layout in a 3-run sweep.
   # These legs use continue-on-error so they never fail the workflow.
+  #
+  # Degraded odometry case (informational, reported in its own table): `odom`
+  # drives the same arcs path with DiffDrive's wheel_radius scaled by 0.5
+  # (odom_wheel_radius_scale), so odometry reads half the true motion in both
+  # translation and rotation. The commanded speed is scaled to match, so the
+  # true speed stays 0.18 m/s. The report shows the odometry / ground-truth
+  # path-length ratio (expected 0.475-0.525; 1.0 means the scaling did not
+  # take effect) next to the APE. Random slip is
+  # not modelled.
   # To add a mismatch case: add an include element (drive_path plus
   # world_add_boxes and/or map_add_obstacles) and one --mismatch argument.
   localization:
@@ -117,6 +126,10 @@ jobs:
           - shape: phantom
             drive_path: arcs
             map_add_obstacles: "-1.1,0.0,0.1,2.4;-1.75,0.85,1.2,0.1;-1.7,-0.95,1.1,0.1"
+            informational: true
+          - shape: odom
+            drive_path: arcs
+            odom_wheel_radius_scale: "0.5"
             informational: true
     steps:
       - uses: actions/checkout@v5
@@ -147,6 +160,7 @@ jobs:
           DRIVE_PATH=${{ matrix.drive_path || matrix.shape }} \
             WORLD_ADD_BOXES="${{ matrix.world_add_boxes }}" \
             MAP_ADD_OBSTACLES="${{ matrix.map_add_obstacles }}" \
+            ODOM_WHEEL_RADIUS_SCALE="${{ matrix.odom_wheel_radius_scale }}" \
             OUTPUT_DIR=/root/ros2_ws/localization_eval_${{ matrix.shape }} \
             bash install/emcl2/share/emcl2/test/run_localization_eval.sh
         shell: bash
@@ -177,7 +191,7 @@ jobs:
       - name: Reassemble the localization-eval layout
         run: |
           mkdir -p eval
-          for s in full arcs spin unmapped phantom; do
+          for s in full arcs spin unmapped phantom odom; do
             if [ -d "dl/localization-eval-$s" ]; then
               mv "dl/localization-eval-$s" "eval/localization_eval_$s"
             fi
@@ -204,7 +218,8 @@ jobs:
             "Arc orbit (translate + rotate)=$GITHUB_WORKSPACE/eval/localization_eval_arcs" \
             "In-place rotation only=$GITHUB_WORKSPACE/eval/localization_eval_spin" \
             --mismatch "Unmapped slabs (world only, arcs)=$GITHUB_WORKSPACE/eval/localization_eval_unmapped" \
-            --mismatch "Phantom slabs (map only, arcs)=$GITHUB_WORKSPACE/eval/localization_eval_phantom"
+            --mismatch "Phantom slabs (map only, arcs)=$GITHUB_WORKSPACE/eval/localization_eval_phantom" \
+            --odom "Degraded odometry (wheel radius x0.5, arcs)=$GITHUB_WORKSPACE/eval/localization_eval_odom"
         shell: bash
 
   # Informational: measures how well/fast emcl2 recovers a correct pose from a
