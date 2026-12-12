@@ -83,14 +83,38 @@ jobs:
   # To add a tracking case: add one element to the matrix below and one Label
   # argument to the post_localization_eval.py call in localization-report
   # (the shape only appears in the artifact name, OUTPUT_DIR and DRIVE_PATH).
+  #
+  # Map/world mismatch cases (informational, reported in a separate table):
+  # the arcs path is driven with the same three boxes (world x,y,sx,sy in
+  # metres) placed only in the world (`unmapped`: the map stays unchanged) or
+  # only on the map (`phantom`: the world stays unchanged). The boxes sit in
+  # free space of nav2_bringup/maps/tb3_sandbox (res 0.05, origin -10,-10):
+  # two in the gaps of the left pillar column (0.20 m from the nearest
+  # occupied cell) and one in the free area to the upper left (0.13 m from a
+  # wall). The arcs path is a circle of radius 0.40 around (-2.0, 0.0); the
+  # boxes' edges stay at least 0.45 m from it, so the robot never touches
+  # them. These legs use continue-on-error so they never fail the workflow.
+  # To add a mismatch case: add an include element (drive_path plus
+  # world_add_boxes and/or map_add_obstacles) and one --mismatch argument.
   localization:
+    name: localization (${{ matrix.shape }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    continue-on-error: ${{ matrix.informational == true }}
     container: osrf/ros:jazzy-desktop-full
     strategy:
       fail-fast: false
       matrix:
         shape: [full, arcs, spin]
+        include:
+          - shape: unmapped
+            drive_path: arcs
+            world_add_boxes: "-1.1,0.55,0.3,0.3;-1.1,-0.55,0.3,0.3;-1.8,1.2,0.3,0.3"
+            informational: true
+          - shape: phantom
+            drive_path: arcs
+            map_add_obstacles: "-1.1,0.55,0.3,0.3;-1.1,-0.55,0.3,0.3;-1.8,1.2,0.3,0.3"
+            informational: true
     steps:
       - uses: actions/checkout@v5
       - name: Build and install dependencies
@@ -117,7 +141,9 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           export HEADLESS_RENDERING=true
           echo "== tracking trajectory: ${{ matrix.shape }} =="
-          DRIVE_PATH=${{ matrix.shape }} \
+          DRIVE_PATH=${{ matrix.drive_path || matrix.shape }} \
+            WORLD_ADD_BOXES="${{ matrix.world_add_boxes }}" \
+            MAP_ADD_OBSTACLES="${{ matrix.map_add_obstacles }}" \
             OUTPUT_DIR=/root/ros2_ws/localization_eval_${{ matrix.shape }} \
             bash install/emcl2/share/emcl2/test/run_localization_eval.sh
         shell: bash
@@ -148,7 +174,7 @@ jobs:
       - name: Reassemble the localization-eval layout
         run: |
           mkdir -p eval
-          for s in full arcs spin; do
+          for s in full arcs spin unmapped phantom; do
             if [ -d "dl/localization-eval-$s" ]; then
               mv "dl/localization-eval-$s" "eval/localization_eval_$s"
             fi
@@ -173,7 +199,9 @@ jobs:
           python3 $GITHUB_WORKSPACE/test/post_localization_eval.py \
             "Lawnmower tour (straight)=$GITHUB_WORKSPACE/eval/localization_eval_full" \
             "Arc orbit (translate + rotate)=$GITHUB_WORKSPACE/eval/localization_eval_arcs" \
-            "In-place rotation only=$GITHUB_WORKSPACE/eval/localization_eval_spin"
+            "In-place rotation only=$GITHUB_WORKSPACE/eval/localization_eval_spin" \
+            --mismatch "Unmapped boxes (world only, arcs)=$GITHUB_WORKSPACE/eval/localization_eval_unmapped" \
+            --mismatch "Phantom obstacles (map only, arcs)=$GITHUB_WORKSPACE/eval/localization_eval_phantom"
         shell: bash
 
   # Informational: measures how well/fast emcl2 recovers a correct pose from a
