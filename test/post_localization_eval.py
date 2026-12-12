@@ -17,33 +17,43 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 """
-Post the localization-evaluation result to the pull request.
+Report the localization-evaluation result.
 
-Uploads the evo APE plots to the `ci-assets` branch (so they render inline)
-and posts/updates a single sticky comment on the PR with one section per
-trajectory (APE stats, peak speeds, and plots). Runs from the localization CI
-job on same-repo pull requests. Uses only the GitHub REST API via urllib, so it
-needs no extra tooling in the container.
+Builds a summary table (translation rmse, rotation rmse/max per trajectory,
+next to the latest successful jazzy push run's artifact) and appends it to
+$GITHUB_STEP_SUMMARY. On same-repo pull requests (PR_NUMBER set) it also
+uploads the evo APE plots to the `ci-assets` branch (so they render inline)
+and posts/updates a single sticky comment with the table followed by one
+section per trajectory (APE stats, peak speeds, and plots). Uses only the
+standard library (urllib, zipfile), so it needs no extra tooling. Informational:
+a missing baseline shows as n/a and never fails the job.
 
 Usage: post_localization_eval.py "Label=/path/to/output_dir" [...]
   Each result dir holds ape_stats.txt / motion_stats.txt / trajectory_map.png /
   ape_plot_raw.png. With no args it falls back to a single unlabelled section
   from the OUTPUT_DIR env var.
 
-Env: GITHUB_TOKEN, GITHUB_REPOSITORY (owner/repo), PR_NUMBER, GITHUB_RUN_ID.
+Env: GITHUB_TOKEN and GITHUB_REPOSITORY (owner/repo) enable the jazzy
+baseline; PR_NUMBER enables the PR comment (empty/unset skips it);
+GITHUB_STEP_SUMMARY (set by the runner) receives the table; GITHUB_RUN_ID;
+BASELINE_BRANCH (default jazzy).
 """
 
 import base64
+import io
 import json
 import os
 import re
 import sys
 import urllib.error
 import urllib.request
+import zipfile
 
 API = 'https://api.github.com'
 ASSETS_BRANCH = 'ci-assets'
 MARKER = '<!-- evo-localization-eval -->'
+ARTIFACT_NAME = 'localization-eval'
+WORKFLOW_FILE = 'test.yml'
 
 
 def api(method, path, token, payload=None):
@@ -79,6 +89,125 @@ def upload_asset(repo, token, local_path, remote_path):
         print(f'asset upload failed ({st}): {resp}', file=sys.stderr)
         sys.exit(1)
     return f'https://raw.githubusercontent.com/{repo}/{ASSETS_BRANCH}/{remote_path}'
+
+
+def parse_stats(text):
+    """Return {'rmse': float, 'max': float} found in an evo stats text (may be empty)."""
+    out = {}
+    for line in text.splitlines():
+        m = re.match(r'^\s*(rmse|max)\s+([-+0-9.eE]+)\s*$', line)
+        if m:
+            try:
+                out[m.group(1)] = float(m.group(2))
+            except ValueError:
+                pass
+    return out
+
+
+def read_stats(out, name):
+    try:
+        with open(os.path.join(out, name), errors='replace') as f:
+            return parse_stats(f.read())
+    except OSError:
+        return {}
+
+
+def shape_of(out):
+    base = os.path.basename(os.path.normpath(out))
+    return base.split('localization_eval_', 1)[-1]
+
+
+def _cell(v, prec):
+    return 'n/a' if v is None else f'{v:.{prec}f}'
+
+
+def _delta(a, b, prec):
+    if a is None or b is None:
+        return 'n/a'
+    return f'{a - b:+.{prec}f}'
+
+
+def ape_table(runs, baseline):
+    """Markdown table: this run vs the jazzy baseline for each trajectory shape."""
+    rows = [
+        '| shape | trans rmse (m) | jazzy | delta '
+        '| rot rmse (deg) | jazzy | delta | rot max (deg) | jazzy | delta |',
+        '|---|---|---|---|---|---|---|---|---|---|',
+    ]
+    for _, out in runs:
+        shape = shape_of(out)
+        cur = {'trans': read_stats(out, 'ape_stats.txt'),
+               'rot': read_stats(out, 'ape_rot_stats.txt')}
+        base = baseline.get(shape, {})
+        cells = []
+        for kind, key, prec in (('trans', 'rmse', 3), ('rot', 'rmse', 2), ('rot', 'max', 2)):
+            c = cur[kind].get(key)
+            b = base.get(kind, {}).get(key)
+            cells += [_cell(c, prec), _cell(b, prec), _delta(c, b, prec)]
+        rows.append(f'| {shape} | ' + ' | '.join(cells) + ' |')
+    return '\n'.join(rows) + '\n'
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def download_zip(url, token):
+    """Fetch an artifact zip; follow the 302 without forwarding Authorization."""
+    req = urllib.request.Request(url)
+    req.add_header('Authorization', f'Bearer {token}')
+    req.add_header('Accept', 'application/vnd.github+json')
+    req.add_header('X-GitHub-Api-Version', '2022-11-28')
+    opener = urllib.request.build_opener(_NoRedirect)
+    try:
+        with opener.open(req) as resp:
+            return resp.read()
+    except urllib.error.HTTPError as e:
+        location = e.headers.get('Location')
+        if e.code not in (301, 302, 303, 307, 308) or not location:
+            raise
+    with urllib.request.urlopen(urllib.request.Request(location)) as resp:
+        return resp.read()
+
+
+def fetch_baseline(repo, token, branch, skip_run=''):
+    """Return ({shape: {'trans': stats, 'rot': stats}}, run_url) from the latest jazzy run."""
+    try:
+        st, runs = api(
+            'GET',
+            f'/repos/{repo}/actions/workflows/{WORKFLOW_FILE}/runs'
+            f'?branch={branch}&event=push&status=success&per_page=5', token)
+        if st != 200:
+            raise RuntimeError(f'list runs failed ({st})')
+        for run in runs.get('workflow_runs', []):
+            if str(run.get('id')) == str(skip_run):
+                continue
+            st, arts = api('GET', f'/repos/{repo}/actions/runs/{run["id"]}/artifacts', token)
+            if st != 200:
+                print(f'[baseline] list artifacts for run {run["id"]} failed ({st})',
+                      file=sys.stderr)
+                continue
+            art = next((a for a in arts.get('artifacts', [])
+                        if a.get('name') == ARTIFACT_NAME and not a.get('expired')), None)
+            if art is None:
+                continue
+            zf = zipfile.ZipFile(io.BytesIO(download_zip(art['archive_download_url'], token)))
+            names = zf.namelist()
+            result = {}
+            for shape in ('full', 'arcs', 'spin'):
+                entry = {}
+                for kind, fname in (('trans', 'ape_stats.txt'), ('rot', 'ape_rot_stats.txt')):
+                    suffix = f'localization_eval_{shape}/{fname}'
+                    hit = next((n for n in names if n.endswith(suffix)), None)
+                    entry[kind] = parse_stats(
+                        zf.read(hit).decode(errors='replace')) if hit else {}
+                result[shape] = entry
+            return result, run.get('html_url', '')
+        raise RuntimeError('no successful run with a live artifact')
+    except Exception as e:  # informational: never fail the job over the baseline
+        print(f'baseline unavailable: {e}', file=sys.stderr)
+        return {}, ''
 
 
 def read_ape(out):
@@ -121,10 +250,11 @@ def section(repo, token, pr, label, out):
 
 
 def main():
-    token = os.environ['GITHUB_TOKEN']
-    repo = os.environ['GITHUB_REPOSITORY']
-    pr = os.environ['PR_NUMBER']
+    token = os.environ.get('GITHUB_TOKEN', '')
+    repo = os.environ.get('GITHUB_REPOSITORY', '')
+    pr = os.environ.get('PR_NUMBER', '')
     run_id = os.environ.get('GITHUB_RUN_ID', '')
+    branch = os.environ.get('BASELINE_BRANCH', 'jazzy')
 
     # "Label=dir" pairs; fall back to a single unlabelled OUTPUT_DIR section.
     runs = []
@@ -134,12 +264,36 @@ def main():
     if not runs:
         runs = [('', os.environ['OUTPUT_DIR'])]
 
+    baseline, base_url = {}, ''
+    if token and repo:
+        baseline, base_url = fetch_baseline(repo, token, branch, run_id)
+    else:
+        print('baseline unavailable: GITHUB_TOKEN/GITHUB_REPOSITORY not set', file=sys.stderr)
+
+    heading = '## localization CI: APE (emcl2 vs Gazebo ground truth)\n\n'
+    table = (
+        '_Informational \u2014 does not gate the PR._ Columns "jazzy" are from the latest '
+        f'successful `{branch}` push run'
+        + (f' ([run]({base_url}))' if base_url else '')
+        + '; delta = this run \u2212 jazzy. Single run; spread not yet characterised.\n\n'
+        + ape_table(runs, baseline) + '\n')
+
+    summary = os.environ.get('GITHUB_STEP_SUMMARY')
+    if summary:
+        with open(summary, 'a') as f:
+            f.write(heading + table)
+
+    if not pr:
+        print(table)
+        return
+
     blocks = ''.join(section(repo, token, pr, label, out) for label, out in runs)
     body = (
         f'{MARKER}\n'
-        '## localization CI: APE (emcl2 vs Gazebo ground truth)\n\n'
+        f'{heading}'
         'Accuracy across trajectory shapes -- straight lawnmower, sustained '
         'arc, and in-place rotation.\n\n'
+        f'{table}'
         f'{blocks}'
         f'<sub>generated by CI run {run_id}</sub>'
     )
