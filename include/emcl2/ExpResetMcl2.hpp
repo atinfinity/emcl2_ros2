@@ -47,6 +47,10 @@ public:
 
   static constexpr double kEscalationInjectionRate = 0.1;
 
+protected:
+  void injectUniformParticles(void);
+  void onParticlesReplaced(void) override {endEscalationStreak();}
+
 private:
   double alpha_threshold_;
   double expansion_radius_position_;
@@ -63,7 +67,6 @@ private:
   int last_injected_ = 0;
 
   void expansionReset(void);
-  void injectUniformParticles(void);
   void endEscalationStreak(void);
   void applyLikelihood(Scan & scan, double k);
 

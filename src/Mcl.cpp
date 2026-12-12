@@ -347,6 +347,7 @@ void Mcl::initialize(double x, double y, double t)
 
   global_localizing_ = false;
   resetWeight();
+  onParticlesReplaced();
 }
 
 bool Mcl::covarianceToCholesky(const std::array<double, 9> & cov, std::array<double, 9> & L)
@@ -430,6 +431,7 @@ bool Mcl::initialize(double x, double y, double t, const std::array<double, 9> &
 
   global_localizing_ = false;
   resetWeight();
+  onParticlesReplaced();
   return true;
 }
 
@@ -443,6 +445,7 @@ void Mcl::simpleReset(void)
     particles_[i].w_ = 1.0 / particles_.size();
   }
   global_localizing_ = global_converged_stddev_ > 0.0;
+  onParticlesReplaced();
   if (global_localizing_) {
     RCLCPP_INFO(
       rclcpp::get_logger("emcl2_node"),

@@ -939,3 +939,108 @@ TEST(EscalationTest, doesNotCountWhileGlobalLocalizing)
   firingScan(*pf);
   EXPECT_GT(pf->lastInjectedParticles(), 0);
 }
+
+namespace
+{
+class InjectExposedPf : public emcl2::ExpResetMcl2
+{
+public:
+  using emcl2::ExpResetMcl2::ExpResetMcl2;
+  void inject() {injectUniformParticles();}
+};
+
+std::shared_ptr<InjectExposedPf> makeInjectPf(int n, int escalation_count)
+{
+  auto om = std::make_shared<emcl2::OdomModel>(0.1, 0.1, 0.1, 0.1);
+  auto pf = std::make_shared<InjectExposedPf>(
+    emcl2::Pose(0.5, 2.0, 0.0), n, makeScan(), om, makeWallGrid(), 0.5, 0.0, 0.0, 0.1, 0.1,
+    false, true);
+  pf->setExpansionResetEscalationCount(escalation_count);
+  return pf;
+}
+
+void startEscalation(emcl2::ExpResetMcl2 & pf, int count)
+{
+  for (int i = 0; i < count; i++) {
+    firingScan(pf);
+  }
+  ASSERT_EQ(pf.consecutiveExpansionResets(), count);
+  ASSERT_GT(pf.lastInjectedParticles(), 0);
+}
+}  // namespace
+
+TEST(EscalationTest, injectionMovesOnlyEvenlySpacedParticlesToFreeSpace)
+{
+  const int n = 100;
+  auto pf = makeInjectPf(n, 1);
+  const emcl2::Pose start(0.5, 2.0, 0.0);
+  pf->inject();
+  const int m = n / 10;
+  ASSERT_EQ(pf->lastInjectedParticles(), m);
+  int moved = 0;
+  for (int i = 0; i < n; i++) {
+    const auto & p = pf->particles_[i];
+    const bool is_start = p.p_.x_ == start.x_ && p.p_.y_ == start.y_;
+    if (i % (n / m) == 0) {
+      EXPECT_FALSE(is_start) << "index " << i;
+      // The wall occupies x in [1.0, 1.1) of the 5 m x 5 m map.
+      EXPECT_FALSE(p.p_.x_ >= 1.0 && p.p_.x_ < 1.1) << "index " << i;
+      EXPECT_GE(p.p_.x_, 0.0);
+      EXPECT_LT(p.p_.x_, 5.0);
+      EXPECT_GE(p.p_.y_, 0.0);
+      EXPECT_LT(p.p_.y_, 5.0);
+      moved++;
+    } else {
+      EXPECT_TRUE(is_start) << "index " << i;
+    }
+  }
+  EXPECT_EQ(moved, m);
+}
+
+TEST(EscalationTest, initializeRestartsTheCounting)
+{
+  const int count = 3;
+  auto pf = makeEscalationPf(100, count);
+  startEscalation(*pf, count);
+  pf->initialize(0.5, 2.0, 0.0);
+  EXPECT_EQ(pf->consecutiveExpansionResets(), 0);
+  firingScan(*pf);
+  EXPECT_EQ(pf->consecutiveExpansionResets(), 1);
+  EXPECT_EQ(pf->lastInjectedParticles(), 0);
+}
+
+TEST(EscalationTest, initializeWithCovarianceRestartsTheCounting)
+{
+  const int count = 3;
+  auto pf = makeEscalationPf(100, count);
+  startEscalation(*pf, count);
+  const std::array<double, 9> cov = {0.01, 0, 0, 0, 0.01, 0, 0, 0, 0.01};
+  ASSERT_TRUE(pf->initialize(0.5, 2.0, 0.0, cov));
+  EXPECT_EQ(pf->consecutiveExpansionResets(), 0);
+  firingScan(*pf);
+  EXPECT_EQ(pf->lastInjectedParticles(), 0);
+}
+
+TEST(EscalationTest, failedInitializeKeepsTheCounting)
+{
+  const int count = 3;
+  auto pf = makeEscalationPf(100, count);
+  startEscalation(*pf, count);
+  const std::array<double, 9> bad = {-1, 0, 0, 0, 1, 0, 0, 0, 1};
+  ASSERT_FALSE(pf->initialize(0.5, 2.0, 0.0, bad));
+  EXPECT_EQ(pf->consecutiveExpansionResets(), count);
+}
+
+TEST(EscalationTest, simpleResetRestartsTheCountingEvenWithoutGlobalMode)
+{
+  const int count = 3;
+  auto pf = makeEscalationPf(100, count);
+  pf->setGlobalLocalizationConvergedStddev(0.0);  // global mode never starts
+  startEscalation(*pf, count);
+  pf->simpleReset();
+  ASSERT_FALSE(pf->isGlobalLocalizing());
+  EXPECT_EQ(pf->consecutiveExpansionResets(), 0);
+  firingScan(*pf);
+  EXPECT_EQ(pf->consecutiveExpansionResets(), 1);
+  EXPECT_EQ(pf->lastInjectedParticles(), 0);
+}
