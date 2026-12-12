@@ -162,6 +162,12 @@ TEST_F(Emcl2TfTest, expired_scan_is_dropped_and_fresh_scan_is_processed)
   auto tf_pub = probe->create_publisher<tf2_msgs::msg::TFMessage>(
     "/tf_static", tf2_ros::StaticBroadcasterQoS());
   std::vector<rclcpp::Time> estimates;
+  std::vector<rclcpp::Time> pose_stamps;
+  auto pose_sub = probe->create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
+    "mcl_pose", 2,
+    [&pose_stamps](geometry_msgs::msg::PoseWithCovarianceStamped::ConstSharedPtr message) {
+      pose_stamps.emplace_back(message->header.stamp);
+    });
   auto estimate_sub = probe->create_subscription<tf2_msgs::msg::TFMessage>(
     "/tf", tf2_ros::DynamicListenerQoS(),
     [&estimates](tf2_msgs::msg::TFMessage::ConstSharedPtr message) {
@@ -187,7 +193,8 @@ TEST_F(Emcl2TfTest, expired_scan_is_dropped_and_fresh_scan_is_processed)
   ASSERT_EQ(node->activate().label(), "active");
   ASSERT_TRUE(spin_until([&]() {
       return map_pub->get_subscription_count() == 1 && scan_pub->get_subscription_count() == 1 &&
-             tf_pub->get_subscription_count() == 1 && estimate_sub->get_publisher_count() == 1;
+             tf_pub->get_subscription_count() == 1 && estimate_sub->get_publisher_count() == 1 &&
+             pose_sub->get_publisher_count() == 1;
     }, 5s));
 
   nav_msgs::msg::OccupancyGrid map;
@@ -225,9 +232,11 @@ TEST_F(Emcl2TfTest, expired_scan_is_dropped_and_fresh_scan_is_processed)
   const auto tolerance = rclcpp::Duration(200ms);
   ASSERT_TRUE(spin_until([&]() {
       return std::find(estimates.begin(), estimates.end(), fresh_stamp + tolerance) !=
-             estimates.end();
+             estimates.end() && !pose_stamps.empty();
     }, 5s));
   EXPECT_EQ(std::count(estimates.begin(), estimates.end(), expired_stamp + tolerance), 0);
+  ASSERT_EQ(pose_stamps.size(), 1u);
+  EXPECT_EQ(pose_stamps.front(), fresh_stamp);
 
   // Leave another scan waiting for a nonexistent frame while shutting down.
   scan.header.frame_id = "unknown_laser";

@@ -500,7 +500,7 @@ void EMcl2Node::publishPose(
 {
   geometry_msgs::msg::PoseWithCovarianceStamped p;
   p.header.frame_id = global_frame_id_;
-  p.header.stamp = now();
+  p.header.stamp = scan_time_stamp_;
   p.pose.pose.position.x = x;
   p.pose.pose.position.y = y;
   p.pose.covariance[6 * 0 + 0] = x_dev;
