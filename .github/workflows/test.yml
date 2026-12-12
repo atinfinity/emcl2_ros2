@@ -12,6 +12,12 @@ on:
     paths-ignore:
     - '**.md'
 
+concurrency:
+  # Cancel superseded PR runs; never cancel a push to jazzy so the baseline
+  # run always completes.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -70,14 +76,21 @@ jobs:
           colcon test-result --verbose
         shell: bash
 
+  # APE tracking across trajectory shapes: a straight-heavy lawnmower, a
+  # sustained arc (orbit a clear circle), and in-place rotation only. Each
+  # exercises a different motion profile for the same emcl2 pipeline. One
+  # matrix leg per shape; localization-report aggregates them.
+  # To add a tracking case: add one element to the matrix below and one Label
+  # argument to the post_localization_eval.py call in localization-report
+  # (the shape only appears in the artifact name, OUTPUT_DIR and DRIVE_PATH).
   localization:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     container: osrf/ros:jazzy-desktop-full
-    permissions:
-      contents: write        # push the plots to the ci-assets branch
-      pull-requests: write    # post the evo result comment
-      actions: read           # download the jazzy baseline artifact
+    strategy:
+      fail-fast: false
+      matrix:
+        shape: [full, arcs, spin]
     steps:
       - uses: actions/checkout@v5
       - name: Build and install dependencies
@@ -97,36 +110,60 @@ jobs:
           colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
         shell: bash
       - name: Run localization evaluation (headless sim + emcl2 vs ground truth)
-        # APE tracking across trajectory shapes: a straight-heavy lawnmower, a
-        # sustained arc (orbit a clear circle), and in-place rotation only. Each
-        # exercises a different motion profile for the same emcl2 pipeline.
         run: |
           cd /root/ros2_ws
           source /opt/ros/$ROS_DISTRO/setup.bash
           source install/setup.bash
           export PATH="$HOME/.local/bin:$PATH"
           export HEADLESS_RENDERING=true
-          for shape in full arcs spin; do
-            echo "== tracking trajectory: $shape =="
-            DRIVE_PATH=$shape \
-              OUTPUT_DIR=/root/ros2_ws/localization_eval_$shape \
-              bash install/emcl2/share/emcl2/test/run_localization_eval.sh
-          done
+          echo "== tracking trajectory: ${{ matrix.shape }} =="
+          DRIVE_PATH=${{ matrix.shape }} \
+            OUTPUT_DIR=/root/ros2_ws/localization_eval_${{ matrix.shape }} \
+            bash install/emcl2/share/emcl2/test/run_localization_eval.sh
         shell: bash
       - name: Upload evo results
         if: always()
         uses: actions/upload-artifact@v4
         with:
+          name: localization-eval-${{ matrix.shape }}
+          path: /root/ros2_ws/localization_eval_${{ matrix.shape }}/
+          if-no-files-found: warn
+
+  localization-report:
+    needs: localization
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write        # push the plots to the ci-assets branch
+      pull-requests: write    # post the evo result comment
+      actions: read           # download the jazzy baseline artifact
+    steps:
+      - uses: actions/checkout@v5
+      - name: Download per-shape results
+        uses: actions/download-artifact@v4
+        with:
+          pattern: localization-eval-*
+          path: dl
+      - name: Reassemble the localization-eval layout
+        run: |
+          mkdir -p eval
+          for s in full arcs spin; do
+            if [ -d "dl/localization-eval-$s" ]; then
+              mv "dl/localization-eval-$s" "eval/localization_eval_$s"
+            fi
+          done
+        shell: bash
+      - name: Upload evo results
+        uses: actions/upload-artifact@v4
+        with:
           name: localization-eval
-          path: |
-            /root/ros2_ws/localization_eval_full/
-            /root/ros2_ws/localization_eval_arcs/
-            /root/ros2_ws/localization_eval_spin/
+          path: eval/
           if-no-files-found: warn
       - name: Report evo result (job summary + PR comment)
+        if: always()
         # Job summary always; the PR comment only for same-repo PRs (PR_NUMBER
         # is empty otherwise and the script skips the comment).
-        if: always()
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
@@ -134,18 +171,51 @@ jobs:
           GITHUB_RUN_ID: ${{ github.run_id }}
         run: |
           python3 $GITHUB_WORKSPACE/test/post_localization_eval.py \
-            "Lawnmower tour (straight)=/root/ros2_ws/localization_eval_full" \
-            "Arc orbit (translate + rotate)=/root/ros2_ws/localization_eval_arcs" \
-            "In-place rotation only=/root/ros2_ws/localization_eval_spin"
+            "Lawnmower tour (straight)=$GITHUB_WORKSPACE/eval/localization_eval_full" \
+            "Arc orbit (translate + rotate)=$GITHUB_WORKSPACE/eval/localization_eval_arcs" \
+            "In-place rotation only=$GITHUB_WORKSPACE/eval/localization_eval_spin"
         shell: bash
-      - name: Run recovery scenarios (global localization + wrong initial pose)
-        # Informational: measures how well/fast emcl2 recovers a correct pose
-        # from a wrong / uniform belief. Convergence is stochastic, so run each
-        # scenario RECOVERY_RUNS times and report success rate + medians. A
-        # non-convergence is a result, not a failure, so this must not gate.
-        continue-on-error: true
-        env:
-          RECOVERY_RUNS: "3"
+
+  # Informational: measures how well/fast emcl2 recovers a correct pose from a
+  # wrong / uniform belief. Convergence is stochastic, so each scenario runs
+  # three times (matrix legs) and recovery-report computes success rate +
+  # medians. A non-convergence is a result, not a failure, so this must not gate.
+  recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container: osrf/ros:jazzy-desktop-full
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [a, b]
+        run: [1, 2, 3]
+        include:
+          - scenario: a
+            trigger_global_loc: "true"
+            params: emcl2_recovery.param.yaml
+          - scenario: b
+            trigger_global_loc: "false"
+            params: emcl2_recovery_wrong_init.param.yaml
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build and install dependencies
+        run: |
+          mkdir -p /root/ros2_ws/src
+          cp -r $GITHUB_WORKSPACE /root/ros2_ws/src/emcl2_ros2
+          cd /root/ros2_ws
+          source /opt/ros/$ROS_DISTRO/setup.bash
+          apt update
+          rosdep update
+          rosdep install -i -y --from-path src --rosdistro $ROS_DISTRO
+          apt install -y \
+            ros-$ROS_DISTRO-nav2-minimal-tb3-sim \
+            ros-$ROS_DISTRO-nav2-bringup \
+            python3-pip libgl1-mesa-dri libegl-mesa0 libglx-mesa0
+          pip3 install --break-system-packages evo
+          colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
+        shell: bash
+      - name: Run recovery scenario ${{ matrix.scenario }} (run ${{ matrix.run }})
         run: |
           cd /root/ros2_ws
           source /opt/ros/$ROS_DISTRO/setup.bash
@@ -153,24 +223,56 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           export HEADLESS_RENDERING=true
           CFG=/root/ros2_ws/install/emcl2/share/emcl2/config
-          for i in $(seq 1 "$RECOVERY_RUNS"); do
-            echo "== scenario A run $i/$RECOVERY_RUNS: uniform global localization =="
-            SCENARIO=recovery TRIGGER_GLOBAL_LOC=true \
-              PARAMS_FILE=$CFG/emcl2_recovery.param.yaml \
-              OUTPUT_DIR=/root/ros2_ws/recovery_a/run$i \
-              bash install/emcl2/share/emcl2/test/run_localization_eval.sh || true
-            echo "== scenario B run $i/$RECOVERY_RUNS: kidnapped-at-start =="
-            SCENARIO=recovery TRIGGER_GLOBAL_LOC=false \
-              PARAMS_FILE=$CFG/emcl2_recovery_wrong_init.param.yaml \
-              OUTPUT_DIR=/root/ros2_ws/recovery_b/run$i \
-              bash install/emcl2/share/emcl2/test/run_localization_eval.sh || true
+          SCENARIO=recovery TRIGGER_GLOBAL_LOC=${{ matrix.trigger_global_loc }} \
+            PARAMS_FILE=$CFG/${{ matrix.params }} \
+            OUTPUT_DIR=/root/ros2_ws/recovery_${{ matrix.scenario }}/run${{ matrix.run }} \
+            bash install/emcl2/share/emcl2/test/run_localization_eval.sh || true
+        shell: bash
+      - name: Upload recovery results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: recovery-eval-${{ matrix.scenario }}-run${{ matrix.run }}
+          path: /root/ros2_ws/recovery_${{ matrix.scenario }}/run${{ matrix.run }}/
+          if-no-files-found: warn
+
+  recovery-report:
+    needs: [recovery, localization-report]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: write        # push the plots to the ci-assets branch
+      pull-requests: write    # post the recovery result comment
+    steps:
+      - uses: actions/checkout@v5
+      - name: Download per-run results
+        uses: actions/download-artifact@v4
+        with:
+          pattern: recovery-eval-*
+          path: dl
+      - name: Reassemble the recovery-eval layout
+        run: |
+          for s in a b; do
+            for r in 1 2 3; do
+              if [ -d "dl/recovery-eval-$s-run$r" ]; then
+                mkdir -p "recovery/recovery_$s"
+                mv "dl/recovery-eval-$s-run$r" "recovery/recovery_$s/run$r"
+              fi
+            done
           done
+          mkdir -p recovery
+        shell: bash
+      - name: Plot convergence
+        run: |
+          (sudo apt-get update -qq && sudo apt-get install -y -qq python3-matplotlib) || true
           export MPLBACKEND=Agg
           python3 $GITHUB_WORKSPACE/test/plot_convergence.py \
-            /root/ros2_ws/recovery_a /root/ros2_ws/recovery_a/convergence_plot.png \
+            recovery/recovery_a recovery/recovery_a/convergence_plot.png \
             0.3 "Global localization (A)" || true
           python3 $GITHUB_WORKSPACE/test/plot_convergence.py \
-            /root/ros2_ws/recovery_b /root/ros2_ws/recovery_b/convergence_plot.png \
+            recovery/recovery_b recovery/recovery_b/convergence_plot.png \
             0.3 "Wrong initial pose (B)" || true
         shell: bash
       - name: Upload recovery results
@@ -178,9 +280,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: recovery-eval
-          path: |
-            /root/ros2_ws/recovery_a/
-            /root/ros2_ws/recovery_b/
+          path: recovery/
           if-no-files-found: warn
       - name: Post recovery result to the PR
         if: >-
@@ -194,6 +294,6 @@ jobs:
           GITHUB_RUN_ID: ${{ github.run_id }}
         run: |
           python3 $GITHUB_WORKSPACE/test/post_recovery_eval.py \
-            "Global localization (A)=/root/ros2_ws/recovery_a" \
-            "Wrong initial pose (B)=/root/ros2_ws/recovery_b"
+            "Global localization (A)=$GITHUB_WORKSPACE/recovery/recovery_a" \
+            "Wrong initial pose (B)=$GITHUB_WORKSPACE/recovery/recovery_b"
         shell: bash
