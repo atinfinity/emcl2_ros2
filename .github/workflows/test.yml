@@ -333,3 +333,153 @@ jobs:
             "Global localization (A)=$GITHUB_WORKSPACE/recovery/recovery_a" \
             "Wrong initial pose (B)=$GITHUB_WORKSPACE/recovery/recovery_b"
         shell: bash
+
+  # TEMPORARY (revert before merge): sweep the weight reset and the likelihood
+  # exponent. Not part of the final workflow. Results are aggregated by hand
+  # with `gh run download`; artifact names are sweep-<shape>-<cfg>-<rep>.
+  # Stage 1: shape odom only, 6 cfgs x 3 reps = 18 jobs.
+  # Stage 2: edit the shape / cfg axes and the include lists below.
+  sweep:
+    name: sweep (${{ matrix.shape }}, ${{ matrix.cfg }}, ${{ matrix.rep }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: true
+    container: osrf/ros:jazzy-desktop-full
+    strategy:
+      fail-fast: false
+      matrix:
+        shape: [odom]
+        cfg: [base, r1, r2, r3, r4, r6]
+        rep: [1, 2, 3]
+        include:
+          # shape -> drive settings (add the other shapes here for stage 2;
+          # a shape missing from the axis above would create extra jobs)
+          - shape: odom
+            drive_path: arcs
+            odom_wheel_radius_scale: "0.5"
+          # cfg -> parameters (k must be written as a double)
+          - cfg: base
+            reset: "false"
+            k: "1.0"
+          - cfg: r1
+            reset: "true"
+            k: "1.0"
+          - cfg: r2
+            reset: "true"
+            k: "2.0"
+          - cfg: r3
+            reset: "true"
+            k: "3.0"
+          - cfg: r4
+            reset: "true"
+            k: "4.0"
+          - cfg: r6
+            reset: "true"
+            k: "6.0"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup-deps
+        with:
+          profile: sim
+      - name: Build
+        run: |
+          mkdir -p /root/ros2_ws/src
+          cp -r $GITHUB_WORKSPACE /root/ros2_ws/src/emcl2_ros2
+          cd /root/ros2_ws
+          source /opt/ros/$ROS_DISTRO/setup.bash
+          colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
+        shell: bash
+      - name: Run localization evaluation (${{ matrix.shape }}, ${{ matrix.cfg }}, run ${{ matrix.rep }})
+        env:
+          RESET: ${{ matrix.reset }}
+          K: ${{ matrix.k }}
+        run: |
+          cd /root/ros2_ws
+          source /opt/ros/$ROS_DISTRO/setup.bash
+          source install/setup.bash
+          export PATH="$HOME/.local/bin:$PATH"
+          export HEADLESS_RENDERING=true
+          SWEEP_PARAMS=/root/ros2_ws/sweep.param.yaml
+          cp install/emcl2/share/emcl2/config/emcl2.param.yaml "$SWEEP_PARAMS"
+          sed -i -E "s/^( *reset_weight_after_resampling:).*/\1 $RESET/" "$SWEEP_PARAMS"
+          sed -i -E "s/^( *likelihood_exponent:).*/\1 $K/" "$SWEEP_PARAMS"
+          grep -E "^ *reset_weight_after_resampling: $RESET\$" "$SWEEP_PARAMS" || exit 1
+          grep -E "^ *likelihood_exponent: $K\$" "$SWEEP_PARAMS" || exit 1
+          echo "== sweep: shape=${{ matrix.shape }} cfg=${{ matrix.cfg }} reset=$RESET k=$K =="
+          DRIVE_PATH=${{ matrix.drive_path || matrix.shape }} \
+            ODOM_WHEEL_RADIUS_SCALE="${{ matrix.odom_wheel_radius_scale }}" \
+            PARAMS_FILE="$SWEEP_PARAMS" \
+            OUTPUT_DIR=/root/ros2_ws/sweep_out \
+            bash install/emcl2/share/emcl2/test/run_localization_eval.sh
+        shell: bash
+      - name: Upload evo results (ape_stats.txt = translation, ape_rot_stats.txt = rotation)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sweep-${{ matrix.shape }}-${{ matrix.cfg }}-${{ matrix.rep }}
+          path: /root/ros2_ws/sweep_out/
+          if-no-files-found: warn
+
+  # TEMPORARY (revert before merge). Disabled in stage 1; enable for stage 2
+  # by removing the `if` and filling the matrix (A: 5 reps, B: 10 reps).
+  sweep-recovery:
+    name: sweep-recovery (${{ matrix.scenario }}, ${{ matrix.cfg }}, ${{ matrix.rep }})
+    if: ${{ false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: true
+    container: osrf/ros:jazzy-desktop-full
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [a]
+        cfg: [base]
+        rep: [1]
+        include:
+          - scenario: a
+            trigger_global_loc: "true"
+            params: emcl2_recovery.param.yaml
+          - cfg: base
+            reset: "false"
+            k: "1.0"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup-deps
+        with:
+          profile: sim
+      - name: Build
+        run: |
+          mkdir -p /root/ros2_ws/src
+          cp -r $GITHUB_WORKSPACE /root/ros2_ws/src/emcl2_ros2
+          cd /root/ros2_ws
+          source /opt/ros/$ROS_DISTRO/setup.bash
+          colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
+        shell: bash
+      - name: Run recovery scenario ${{ matrix.scenario }} (${{ matrix.cfg }}, run ${{ matrix.rep }})
+        env:
+          RESET: ${{ matrix.reset }}
+          K: ${{ matrix.k }}
+        run: |
+          cd /root/ros2_ws
+          source /opt/ros/$ROS_DISTRO/setup.bash
+          source install/setup.bash
+          export PATH="$HOME/.local/bin:$PATH"
+          export HEADLESS_RENDERING=true
+          SWEEP_PARAMS=/root/ros2_ws/sweep.param.yaml
+          cp install/emcl2/share/emcl2/config/${{ matrix.params }} "$SWEEP_PARAMS"
+          sed -i -E "s/^( *reset_weight_after_resampling:).*/\1 $RESET/" "$SWEEP_PARAMS"
+          sed -i -E "s/^( *likelihood_exponent:).*/\1 $K/" "$SWEEP_PARAMS"
+          grep -E "^ *reset_weight_after_resampling: $RESET\$" "$SWEEP_PARAMS" || exit 1
+          grep -E "^ *likelihood_exponent: $K\$" "$SWEEP_PARAMS" || exit 1
+          SCENARIO=recovery TRIGGER_GLOBAL_LOC=${{ matrix.trigger_global_loc }} \
+            PARAMS_FILE="$SWEEP_PARAMS" \
+            OUTPUT_DIR=/root/ros2_ws/sweep_out \
+            bash install/emcl2/share/emcl2/test/run_localization_eval.sh || true
+        shell: bash
+      - name: Upload recovery results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sweep-recovery-${{ matrix.scenario }}-${{ matrix.cfg }}-${{ matrix.rep }}
+          path: /root/ros2_ws/sweep_out/
+          if-no-files-found: warn
