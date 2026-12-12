@@ -21,6 +21,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <memory>
 #include <set>
 #include <stdexcept>
@@ -653,6 +654,73 @@ TEST(MclTest, sensorUpdateLeavesGlobalModeOnlyAfterConvergence)
   pf->clearProcessedScan();
   pf->sensorUpdate(0.0, 0.0, 0.0, false);
   EXPECT_FALSE(pf->isGlobalLocalizing());
+}
+
+namespace
+{
+// Particles spread in front of the wall as in makeSpreadPf(); returns weight by x after one scan.
+std::map<double, double> weightsAfterScan(GlobalModePf & pf)
+{
+  const int n = static_cast<int>(pf.particles_.size());
+  for (int i = 0; i < n; i++) {
+    pf.particles_[i].p_.x_ = 0.3 + 0.01 * i;
+    pf.particles_[i].p_.y_ = 2.0;
+    pf.particles_[i].p_.t_ = 0.0;
+  }
+  auto msg = std::make_shared<sensor_msgs::msg::LaserScan>();
+  msg->angle_min = -0.2;
+  msg->angle_max = 0.2;
+  msg->angle_increment = 0.01;
+  msg->ranges.assign(41, 0.5);
+  pf.setScan(msg);
+  pf.sensorUpdate(0.0, 0.0, 0.0, false);
+  std::map<double, double> w;
+  for (const auto & p : pf.particles_) {
+    w[p.p_.x_] = p.w_;
+  }
+  return w;
+}
+}  // namespace
+
+TEST(MclTest, sensorUpdateWeightsWithExponentOneWhileGlobalLocalizing)
+{
+  const int n = 40;
+  // Reference: k = 1 outside the global mode.
+  auto ref = makeGlobalModePf(n, 1.0, 0.01);
+  ASSERT_FALSE(ref->isGlobalLocalizing());
+  auto ref_w = weightsAfterScan(*ref);
+
+  // Global mode with a configured k = 6 must weigh like k = 1.
+  auto global = makeGlobalModePf(n, 6.0, 0.01);
+  global->simpleReset();
+  ASSERT_TRUE(global->isGlobalLocalizing());
+  auto global_w = weightsAfterScan(*global);
+
+  // Outside the global mode the same k = 6 weighs differently.
+  auto sharp = makeGlobalModePf(n, 6.0, 0.01);
+  ASSERT_FALSE(sharp->isGlobalLocalizing());
+  auto sharp_w = weightsAfterScan(*sharp);
+
+  // Resampling picks different survivors, but each survivor's weight is fixed by its x.
+  std::vector<double> common;
+  for (const auto & kv : global_w) {
+    if (ref_w.count(kv.first) && sharp_w.count(kv.first)) {
+      common.push_back(kv.first);
+    }
+  }
+  ASSERT_GE(common.size(), 2u);
+  const double x0 = common.front();
+  bool informative = false;
+  for (double x : common) {
+    const double r_ref = ref_w[x] / ref_w[x0];
+    const double r_global = global_w[x] / global_w[x0];
+    const double r_sharp = sharp_w[x] / sharp_w[x0];
+    EXPECT_NEAR(r_global, r_ref, 1e-9 * std::max(1.0, r_ref)) << "x " << x;
+    if (std::abs(r_sharp - r_ref) > 1e-3 * r_ref) {
+      informative = true;
+    }
+  }
+  EXPECT_TRUE(informative);
 }
 
 TEST(MemoryLifecycleTest, likelihoodFieldMapConstructDestroyLoop)

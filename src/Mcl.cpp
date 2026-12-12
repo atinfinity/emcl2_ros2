@@ -443,6 +443,13 @@ void Mcl::simpleReset(void)
     particles_[i].w_ = 1.0 / particles_.size();
   }
   global_localizing_ = global_converged_stddev_ > 0.0;
+  if (global_localizing_) {
+    RCLCPP_INFO(
+      rclcpp::get_logger("emcl2_node"),
+      "Global localization started; likelihood_exponent 1 is used until the position spread "
+      "falls below %f m",
+      global_converged_stddev_);
+  }
 }
 
 double Mcl::cos_[(1 << 16)];
