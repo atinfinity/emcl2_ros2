@@ -349,7 +349,7 @@ jobs:
       fail-fast: false
       matrix:
         shape: [odom]
-        cfg: [base, r1, r2, r3, r4, r6]
+        cfg: [base, r6, r8, r12]
         rep: [1, 2, 3]
         include:
           # shape -> drive settings (add the other shapes here for stage 2;
@@ -376,6 +376,12 @@ jobs:
           - cfg: r6
             reset: "true"
             k: "6.0"
+          - cfg: r8
+            reset: "true"
+            k: "8.0"
+          - cfg: r12
+            reset: "true"
+            k: "12.0"
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup-deps
