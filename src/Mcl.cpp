@@ -59,6 +59,17 @@ Mcl::Mcl(
 
 Mcl::~Mcl() {}
 
+void Mcl::setLikelihoodExponent(double k)
+{
+  if (!(k > 0.0)) {
+    RCLCPP_WARN(
+      rclcpp::get_logger("emcl2_node"), "likelihood_exponent must be positive (got %f); using 1.0",
+      k);
+    k = 1.0;
+  }
+  likelihood_exponent_ = k;
+}
+
 void Mcl::resampling(void)
 {
   std::vector<double> accum;
@@ -90,6 +101,10 @@ void Mcl::resampling(void)
 
   for (size_t i = 0; i < particles_.size(); i++) {
     particles_[i] = old[chosen[i]];
+  }
+
+  if (reset_weight_after_resampling_) {
+    resetWeight();
   }
 }
 

@@ -17,9 +17,11 @@
 
 #include "emcl2/ExpResetMcl2.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <random>
+#include <vector>
 
 #include <rclcpp/rclcpp.hpp>
 
@@ -69,13 +71,7 @@ void ExpResetMcl2::sensorUpdate(double lidar_x, double lidar_y, double lidar_t, 
     return;
   }
 
-  const int num = static_cast<int>(particles_.size());
-#ifdef _OPENMP
-  #pragma omp parallel for
-#endif
-  for (int i = 0; i < num; i++) {
-    particles_[i].w_ *= particles_[i].likelihood(map_.get(), scan);
-  }
+  applyLikelihood(scan);
 
   alpha_ = nonPenetrationRate(static_cast<int>(particles_.size() * extraction_rate_), map_.get(),
       scan);
@@ -83,12 +79,7 @@ void ExpResetMcl2::sensorUpdate(double lidar_x, double lidar_y, double lidar_t, 
   if (enable_expansion_resetting_ && alpha_ < alpha_threshold_) {
     RCLCPP_INFO(rclcpp::get_logger("emcl2_node"), "RESET");
     expansionReset();
-#ifdef _OPENMP
-    #pragma omp parallel for
-#endif
-    for (int i = 0; i < num; i++) {
-      particles_[i].w_ *= particles_[i].likelihood(map_.get(), scan);
-    }
+    applyLikelihood(scan);
   }
 
   if (normalizeBelief() > 0.000001) {
@@ -139,6 +130,37 @@ void ExpResetMcl2::expansionReset(void)
     p.p_.y_ += length * sin(direction);
     p.p_.t_ += ud(rng_) * expansion_radius_orientation_;
     p.w_ = 1.0 / particles_.size();
+  }
+}
+
+void ExpResetMcl2::applyLikelihood(Scan & scan)
+{
+  const int num = static_cast<int>(particles_.size());
+  if (likelihood_exponent_ == 1.0) {
+#ifdef _OPENMP
+    #pragma omp parallel for
+#endif
+    for (int i = 0; i < num; i++) {
+      particles_[i].w_ *= particles_[i].likelihood(map_.get(), scan);
+    }
+    return;
+  }
+
+  // w *= (L_i / L_max)^k. Dividing by L_max keeps the best particle at a factor
+  // of 1, so the weight sum does not underflow for a large k.
+  std::vector<double> lik(num);
+#ifdef _OPENMP
+  #pragma omp parallel for
+#endif
+  for (int i = 0; i < num; i++) {
+    lik[i] = particles_[i].likelihood(map_.get(), scan);
+  }
+  double lik_max = 0.0;
+  for (int i = 0; i < num; i++) {
+    lik_max = std::max(lik_max, lik[i]);
+  }
+  for (int i = 0; i < num; i++) {
+    particles_[i].w_ *= (lik_max > 0.0) ? std::pow(lik[i] / lik_max, likelihood_exponent_) : 0.0;
   }
 }
 

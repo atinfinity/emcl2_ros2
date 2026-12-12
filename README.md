@@ -120,6 +120,8 @@ This node also has a sensor resetting algorithm. When `sensor_reset` is true, a 
 | `range_threshold`              | `double`  | 0.3 [rad]  | threshold of the angular span of consecutive penetrating lasers    |
 | `sensor_reset`                 | `bool`    | true       | flag for sensor resettings                                         |
 | `enable_expansion_resetting`   | `bool`    | true       | flag to enable/disable expansion resetting; when set to false, the expansion reset is skipped even if alpha falls below alpha_threshold |
+| `reset_weight_after_resampling` | `bool`   | false      | reset every particle weight to 1/N after resampling, so the posterior is carried by the particle density only; `weight` in `particle_cloud` becomes a constant 1/N |
+| `likelihood_exponent`          | `double`  | 1.0        | exponent k applied to the per-particle likelihood ratio (L_i / L_max)^k in the sensor update; values <= 0 fall back to 1.0 with a warning. Use k != 1 together with `reset_weight_after_resampling: true`, because without the reset the weight sum can fall below the 1e-6 threshold and trigger a full weight reset |
 
 
 
