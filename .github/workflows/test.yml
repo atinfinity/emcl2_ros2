@@ -76,7 +76,6 @@ jobs:
           colcon test-result --verbose
         shell: bash
 
-
   # APE tracking across trajectory shapes: a straight-heavy lawnmower, a
   # sustained arc (orbit a clear circle), and in-place rotation only. Each
   # exercises a different motion profile for the same emcl2 pipeline. One
@@ -162,6 +161,7 @@ jobs:
           path: eval/
           if-no-files-found: warn
       - name: Report evo result (job summary + PR comment)
+        if: always()
         # Job summary always; the PR comment only for same-repo PRs (PR_NUMBER
         # is empty otherwise and the script skips the comment).
         env:
@@ -266,7 +266,7 @@ jobs:
         shell: bash
       - name: Plot convergence
         run: |
-          sudo apt-get install -y python3-matplotlib
+          (sudo apt-get update -qq && sudo apt-get install -y -qq python3-matplotlib) || true
           export MPLBACKEND=Agg
           python3 $GITHUB_WORKSPACE/test/plot_convergence.py \
             recovery/recovery_a recovery/recovery_a/convergence_plot.png \
@@ -276,6 +276,7 @@ jobs:
             0.3 "Wrong initial pose (B)" || true
         shell: bash
       - name: Upload recovery results
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: recovery-eval
