@@ -49,11 +49,7 @@ public:
 
 protected:
   void injectUniformParticles(void);
-  void onParticlesReplaced(void) override
-  {
-    endEscalationStreak();
-    endEscalationTempering(false);
-  }
+  void onParticlesReplaced(void) override {endEscalationStreak();}
 
 private:
   double alpha_threshold_;
@@ -69,11 +65,9 @@ private:
   int consecutive_resets_ = 0;
   int injected_scans_ = 0;
   int last_injected_ = 0;
-  bool tempering_armed_now_ = false;
 
   void expansionReset(void);
   void endEscalationStreak(void);
-  void endEscalationTempering(bool log_spread);
   void applyLikelihood(Scan & scan, double k);
 
   // bool Particle::isPenetrating(

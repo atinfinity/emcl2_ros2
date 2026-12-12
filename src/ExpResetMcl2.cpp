@@ -98,18 +98,6 @@ void ExpResetMcl2::sensorUpdate(double lidar_x, double lidar_y, double lidar_t, 
         injectUniformParticles();
         injected_scans_++;
       }
-      // The next reset starts (or continues) the injection. k is decided at the
-      // top of a scan, so k = 1 has to be in effect one scan ahead.
-      if (consecutive_resets_ >= escalation_count_ - 1 && global_converged_stddev_ > 0.0 &&
-        !escalation_tempering_)
-      {
-        escalation_tempering_ = true;
-        tempering_armed_now_ = true;
-        RCLCPP_INFO(
-          rclcpp::get_logger("emcl2_node"),
-          "Escalation tempering started: likelihood_exponent 1 is used until the position "
-          "spread falls below %f m", global_converged_stddev_);
-      }
     }
     applyLikelihood(scan, k);
   } else {
@@ -121,13 +109,6 @@ void ExpResetMcl2::sensorUpdate(double lidar_x, double lidar_y, double lidar_t, 
   } else {
     resetWeight();
   }
-
-  if (escalation_tempering_ && !tempering_armed_now_ && last_injected_ == 0 &&
-    positionSpread() < global_converged_stddev_)
-  {
-    endEscalationTempering(true);
-  }
-  tempering_armed_now_ = false;
 
   if (global_localizing_) {
     const double spread = positionSpread();
@@ -211,25 +192,6 @@ void ExpResetMcl2::endEscalationStreak(void)
   }
   consecutive_resets_ = 0;
   injected_scans_ = 0;
-}
-
-void ExpResetMcl2::endEscalationTempering(bool log_spread)
-{
-  if (!escalation_tempering_) {
-    return;
-  }
-  escalation_tempering_ = false;
-  if (log_spread) {
-    RCLCPP_INFO(
-      rclcpp::get_logger("emcl2_node"),
-      "Escalation tempering ended: position spread %f m < %f m; "
-      "likelihood_exponent %f is now in effect",
-      positionSpread(), global_converged_stddev_, likelihood_exponent_);
-  } else {
-    RCLCPP_INFO(
-      rclcpp::get_logger("emcl2_node"),
-      "Escalation tempering ended: the particles were replaced");
-  }
 }
 
 void ExpResetMcl2::applyLikelihood(Scan & scan, double k)
