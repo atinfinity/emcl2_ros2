@@ -25,7 +25,11 @@ coloured by translation error -- so the APE can be read against the actual walls
 and obstacles. Complements evo's plain xy plot, which has no map. No image
 library is needed; the pgm is parsed directly.
 
-Usage: plot_trajectory_on_map.py <gt.tum> <est.tum> <map.yaml> <out.png> [title]
+Usage: plot_trajectory_on_map.py <gt.tum> <est.tum> <map.yaml> <out.png> [title
+       [world_only [map_only]]]
+
+world_only / map_only are optional rectangle lists "x,y,sx,sy;..." (centre and
+size in metres) for obstacles present only in the world or only on the map.
 """
 
 import os
@@ -100,12 +104,31 @@ def errors(gt, est, max_diff=0.1):
     return out
 
 
+def parse_rects(text):
+    """Parse "x,y,sx,sy;..." into a list of (x, y, sx, sy) floats."""
+    rects = []
+    for item in (text or '').split(';'):
+        if item.strip():
+            x, y, sx, sy = (float(v) for v in item.split(','))
+            rects.append((x, y, sx, sy))
+    return rects
+
+
+def draw_rects(ax, rects, color, label):
+    for i, (x, y, sx, sy) in enumerate(rects):
+        ax.add_patch(plt.Rectangle(
+            (x - sx / 2.0, y - sy / 2.0), sx, sy, fill=False, edgecolor=color,
+            hatch='//', linewidth=1.5, label=label if i == 0 else None))
+
+
 def main():
     if len(sys.argv) < 5:
         sys.stderr.write('usage: plot_trajectory_on_map.py gt est map.yaml out.png [title]\n')
         return 2
     gt_f, est_f, yaml_f, out = sys.argv[1:5]
     title = sys.argv[5] if len(sys.argv) > 5 else 'emcl2 estimate vs ground truth on map'
+    world_only = parse_rects(sys.argv[6] if len(sys.argv) > 6 else '')
+    map_only = parse_rects(sys.argv[7] if len(sys.argv) > 7 else '')
 
     meta = read_yaml(yaml_f)
     res = float(meta['resolution'])
@@ -134,9 +157,15 @@ def main():
         label='estimate (APE)')
     fig.colorbar(sc, ax=ax, label='translation error [m]')
 
+    draw_rects(ax, world_only, 'darkorange', 'in world, not on map')
+    draw_rects(ax, map_only, 'magenta', 'on map, not in world')
+
     # Zoom to the travelled area (plus a margin) rather than the whole map.
     xs = [p[1] for p in gt] + [p[1] for p in est]
     ys = [p[2] for p in gt] + [p[2] for p in est]
+    for x, y, sx, sy in world_only + map_only:
+        xs += [x - sx / 2.0, x + sx / 2.0]
+        ys += [y - sy / 2.0, y + sy / 2.0]
     m = 1.0
     ax.set_xlim(min(xs) - m, max(xs) + m)
     ax.set_ylim(min(ys) - m, max(ys) + m)

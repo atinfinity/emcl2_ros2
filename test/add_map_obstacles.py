@@ -29,10 +29,21 @@ library is needed; the P5 pgm is parsed directly.
 Usage:
   add_map_obstacles.py <base.yaml> <out_dir> "x,y,sx,sy;x,y,sx,sy;..."
 where each obstacle is a centre (x, y) and footprint (sx, sy) in metres.
+
+  add_map_obstacles.py --coverage cx,cy,r <base.yaml> "x,y,sx,sy;..."
+writes nothing. It prints the affected-beam fraction (beams cast from points on the
+circle centre (cx, cy) radius r whose range changes by more than 0.1 m when the
+rectangles are added) and the smallest gap between any rectangle and the circle.
+Exits 1 if that gap is below 0.3 m.
 """
 
+import math
 import os
 import sys
+
+RANGE_DELTA = 0.1     # a beam counts as affected if its range changes by more than this
+MIN_GAP = 0.3         # smallest allowed rectangle-to-path-circle gap [m]
+MAX_RANGE = 20.0
 
 
 def read_pgm(path):
@@ -76,12 +87,17 @@ def read_yaml(path):
     return meta
 
 
-def main():
-    if len(sys.argv) < 4:
-        sys.stderr.write('usage: add_map_obstacles.py base.yaml out_dir "x,y,sx,sy;..."\n')
-        return 2
-    base_yaml, out_dir, spec = sys.argv[1], sys.argv[2], sys.argv[3]
+def parse_rects(spec):
+    rects = []
+    for obstacle in spec.split(';'):
+        obstacle = obstacle.strip()
+        if obstacle:
+            rects.append(tuple(float(v) for v in obstacle.split(',')))
+    return rects
 
+
+def load_map(base_yaml):
+    """Return (meta, res, ox, oy, width, height, maxval, pixels) of a map yaml."""
     meta = read_yaml(base_yaml)
     res = float(meta['resolution'])
     origin = meta['origin'].strip('[]').split(',')
@@ -89,15 +105,13 @@ def main():
     img_path = meta['image'].strip('"\'')
     if not os.path.isabs(img_path):
         img_path = os.path.join(os.path.dirname(os.path.abspath(base_yaml)), img_path)
-
     width, height, maxval, px = read_pgm(img_path)
+    return meta, res, ox, oy, width, height, maxval, px
 
-    painted = 0
-    for obstacle in spec.split(';'):
-        obstacle = obstacle.strip()
-        if not obstacle:
-            continue
-        cx, cy, sx, sy = (float(v) for v in obstacle.split(','))
+
+def paint(px, rects, res, ox, oy, width, height):
+    """Paint the (cx, cy, sx, sy) rectangles as occupied into px (in place)."""
+    for cx, cy, sx, sy in rects:
         col0 = int(round((cx - sx / 2 - ox) / res))
         col1 = int(round((cx + sx / 2 - ox) / res))
         row_lo = int(round((cy - sy / 2 - oy) / res))
@@ -105,7 +119,90 @@ def main():
         for col in range(max(0, col0), min(width, col1 + 1)):
             for r in range(max(0, row_lo), min(height, row_hi + 1)):
                 px[col + (height - 1 - r) * width] = 0  # occupied (black); row 0 = top
-        painted += 1
+
+
+def raycast(occ, res, ox, oy, width, height, x, y, theta, max_range=MAX_RANGE):
+    """Range from (x, y) along theta to the first occupied cell (max_range if none)."""
+    step = res / 2.0
+    dx, dy = math.cos(theta), math.sin(theta)
+    d = 0.0
+    while d < max_range:
+        col = int(math.floor((x + dx * d - ox) / res))
+        row = int(math.floor((y + dy * d - oy) / res))
+        if not (0 <= col < width and 0 <= row < height):
+            return max_range
+        if occ[col + (height - 1 - row) * width]:
+            return d
+        d += step
+    return max_range
+
+
+def rect_circle_gap(rect, cx, cy, r):
+    """Smallest distance between an axis-aligned rectangle and a circle (>= 0)."""
+    rx, ry, sx, sy = rect
+    ddx = max(abs(cx - rx) - sx / 2, 0.0)
+    ddy = max(abs(cy - ry) - sy / 2, 0.0)
+    return max(math.hypot(ddx, ddy) - r, 0.0)
+
+
+def affected_beam_ratio(base_yaml, rects, cx, cy, r, points=36, beams=360):
+    """Fraction of beams from points on the circle whose range changes by > 0.1 m."""
+    meta, res, ox, oy, width, height, _, px = load_map(base_yaml)
+    thresh = float(meta.get('occupied_thresh', '0.65'))
+    negate = int(meta.get('negate', '0'))
+
+    def occupancy(pix):
+        if negate:
+            return [v / 255.0 > thresh for v in pix]
+        return [(255 - v) / 255.0 > thresh for v in pix]
+
+    with_px = bytearray(px)
+    paint(with_px, rects, res, ox, oy, width, height)
+    occ0, occ1 = occupancy(px), occupancy(with_px)
+    hit = 0
+    for i in range(points):
+        a = 2 * math.pi * i / points
+        x, y = cx + r * math.cos(a), cy + r * math.sin(a)
+        for j in range(beams):
+            th = 2 * math.pi * j / beams
+            r0 = raycast(occ0, res, ox, oy, width, height, x, y, th)
+            r1 = raycast(occ1, res, ox, oy, width, height, x, y, th)
+            if abs(r1 - r0) > RANGE_DELTA:
+                hit += 1
+    return hit / float(points * beams)
+
+
+def coverage_main(argv):
+    if len(argv) < 3:
+        sys.stderr.write(
+            'usage: add_map_obstacles.py --coverage cx,cy,r base.yaml "x,y,sx,sy;..."\n')
+        return 2
+    cx, cy, r = (float(v) for v in argv[0].split(','))
+    rects = parse_rects(argv[2])
+    ratio = affected_beam_ratio(argv[1], rects, cx, cy, r)
+    gaps = [rect_circle_gap(rc, cx, cy, r) for rc in rects]
+    min_gap = min(gaps) if gaps else float('inf')
+    print('affected_beams={:.1f}%'.format(ratio * 100))
+    print('gaps=' + ','.join('{:.2f}'.format(g) for g in gaps))
+    print('min_gap={:.2f}'.format(min_gap))
+    if min_gap < MIN_GAP:
+        sys.stderr.write('[coverage] gap {:.2f} m < {} m\n'.format(min_gap, MIN_GAP))
+        return 1
+    return 0
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] == '--coverage':
+        return coverage_main(sys.argv[2:])
+    if len(sys.argv) < 4:
+        sys.stderr.write('usage: add_map_obstacles.py base.yaml out_dir "x,y,sx,sy;..."\n')
+        return 2
+    base_yaml, out_dir, spec = sys.argv[1], sys.argv[2], sys.argv[3]
+
+    meta, res, ox, oy, width, height, maxval, px = load_map(base_yaml)
+    rects = parse_rects(spec)
+    paint(px, rects, res, ox, oy, width, height)
+    painted = len(rects)
 
     out_pgm = os.path.join(out_dir, 'mismatch_map.pgm')
     out_yaml = os.path.join(out_dir, 'mismatch_map.yaml')
