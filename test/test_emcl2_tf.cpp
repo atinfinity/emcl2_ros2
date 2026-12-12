@@ -320,6 +320,14 @@ TEST_F(Emcl2TfTest, map_to_odom_is_not_broadcast_when_tf_broadcast_is_false)
   map.data.front() = 100;
   map_pub->publish(map);
 
+  // A scan is only processed once the map has initialised the filter and the
+  // listener has the transforms, so give both time to arrive first.
+  const auto settle_end = std::chrono::steady_clock::now() + 1s;
+  while (std::chrono::steady_clock::now() < settle_end) {
+    executor.spin_some();
+    std::this_thread::sleep_for(5ms);
+  }
+
   sensor_msgs::msg::LaserScan scan;
   scan.header.frame_id = base.child_frame_id;
   scan.range_max = 10.0;
