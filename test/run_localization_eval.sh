@@ -10,7 +10,12 @@
 #   HEADLESS_RENDERING=true|false  use gz EGL software rendering (default: true)
 #   OUTPUT_DIR=<path>              where evo results/plots are written
 #   RETRIES=<n>                    bringup attempts before giving up (default: 3)
+#   ODOM_WHEEL_RADIUS_SCALE=<f>    scale DiffDrive's wheel_radius by f in the robot
+#                                  SDF (odometry bias; unset = unchanged). Also
+#                                  writes OUTPUT_DIR/odom_ratio.txt (tracking only).
 #
+# Odometry degradation (ODOM_WHEEL_RADIUS_SCALE set) writes OUTPUT_DIR/odom_ratio.txt:
+#   odom_path=<m>  gt_path=<m>  ratio=<odom_path/gt_path>
 # Map/world mismatch (WORLD_ADD_BOXES / MAP_ADD_OBSTACLES set) also writes
 # OUTPUT_DIR/mismatch.txt, one key=value per line (absent when both are unset):
 #   side=world|map|both
@@ -79,6 +84,12 @@ KIDNAP_YAW="${KIDNAP_YAW:-1.0}"
 WORLD_ADD_BOXES="${WORLD_ADD_BOXES:-}"
 MAP_ADD_OBSTACLES="${MAP_ADD_OBSTACLES:-}"
 
+# Odometry bias: multiply DiffDrive's wheel_radius in the robot SDF by this
+# factor. The plugin integrates odom (and its odom->base_footprint TF) with the
+# scaled radius while the physical wheels are unchanged, so odometry reads
+# about that factor too long in both translation and rotation. Empty = off.
+ODOM_WHEEL_RADIUS_SCALE="${ODOM_WHEEL_RADIUS_SCALE:-}"
+
 echo "[eval] HEADLESS_RENDERING=$HEADLESS_RENDERING  OUTPUT_DIR=$OUTPUT_DIR  RETRIES=$RETRIES"
 echo "[eval] SCENARIO=$SCENARIO  DRIVE_PATH=$DRIVE_PATH  TRIGGER_GLOBAL_LOC=$TRIGGER_GLOBAL_LOC  PARAMS_FILE=${PARAMS_FILE:-<launch default>}"
 echo "[eval] WORLD_XACRO=$WORLD_XACRO  MAP_YAML=${MAP_YAML:-<launch default>}  ROBOT=($ROBOT_X,$ROBOT_Y,$ROBOT_YAW)"
@@ -95,10 +106,17 @@ fi
 #    inject a ground-truth OdometryPublisher into the robot.
 xacro -o "$WORK/world.sdf" headless:=true "$WORLD_XACRO"
 xacro "$SIM/urdf/gz_waffle.sdf.xacro" > "$WORK/robot_plain.sdf"
-python3 - "$WORK/robot_plain.sdf" "$WORK/robot_gt.sdf" <<'PY'
+[ -n "$ODOM_WHEEL_RADIUS_SCALE" ] && echo "[eval] scaling DiffDrive wheel_radius by $ODOM_WHEEL_RADIUS_SCALE"
+python3 - "$WORK/robot_plain.sdf" "$WORK/robot_gt.sdf" "$ODOM_WHEEL_RADIUS_SCALE" <<'PY'
 import sys
-src, dst = sys.argv[1], sys.argv[2]
+src, dst, scale = sys.argv[1], sys.argv[2], sys.argv[3]
 s = open(src).read()
+if scale:
+    old = '<wheel_radius>0.033</wheel_radius>'
+    if s.count(old) != 1:
+        sys.exit('ERROR: expected exactly one %s in the robot SDF, found %d'
+                 % (old, s.count(old)))
+    s = s.replace(old, '<wheel_radius>%.6f</wheel_radius>' % (0.033 * float(scale)))
 plugin = '''    <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
       <odom_frame>map</odom_frame>
       <robot_base_frame>base_footprint</robot_base_frame>
@@ -260,6 +278,7 @@ wait_for_msg() {  # $1=topic  $2=timeout_s
 
 GT_TUM="$OUTPUT_DIR/ground_truth.tum"
 EST_TUM="$OUTPUT_DIR/mcl_pose.tum"
+ODOM_TUM="$OUTPUT_DIR/odom.tum"
 
 # Fraction of the ground-truth time span that the estimate overlaps. emcl2 can
 # stall part way through a run (e.g. a TF/sim-time hiccup drops all scans), and
@@ -316,7 +335,12 @@ run_attempt() {  # $1 = attempt number
 
   : > "$GT_TUM"
   : > "$EST_TUM"
-  ros2 run emcl2 pose_logger.py "$GT_TUM" "$EST_TUM" > "$OUTPUT_DIR/logger.log" 2>&1 &
+  local odom_arg=""
+  if [ -n "$ODOM_WHEEL_RADIUS_SCALE" ]; then
+    : > "$ODOM_TUM"
+    odom_arg="$ODOM_TUM"
+  fi
+  ros2 run emcl2 pose_logger.py "$GT_TUM" "$EST_TUM" $odom_arg > "$OUTPUT_DIR/logger.log" 2>&1 &
   local log_pid=$!
   sleep 2
 
@@ -416,6 +440,37 @@ else
   ros2 run emcl2 motion_stats.py "$GT_TUM" > "$OUTPUT_DIR/motion_stats.txt" 2>/dev/null ||
     echo "[eval] WARN: motion stats failed"
   cat "$OUTPUT_DIR/motion_stats.txt" 2>/dev/null || true
+
+  # Odometry path length vs ground-truth path length (same logging window).
+  # A ratio near ODOM_WHEEL_RADIUS_SCALE shows the bias took effect.
+  if [ -n "$ODOM_WHEEL_RADIUS_SCALE" ]; then
+    python3 - "$GT_TUM" "$ODOM_TUM" > "$OUTPUT_DIR/odom_ratio.txt" <<'PY' ||
+import math
+import sys
+
+
+def length(path):
+    pts = []
+    for line in open(path):
+        p = line.split()
+        if len(p) >= 3:
+            try:
+                pts.append((float(p[1]), float(p[2])))
+            except ValueError:
+                continue
+    return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
+
+
+gt, odom = length(sys.argv[1]), length(sys.argv[2])
+if gt <= 0 or odom <= 0:
+    sys.exit(1)
+print('odom_path=%.3f' % odom)
+print('gt_path=%.3f' % gt)
+print('ratio=%.3f' % (odom / gt))
+PY
+      echo "[eval] WARN: odom path ratio failed"
+    cat "$OUTPUT_DIR/odom_ratio.txt" 2>/dev/null || true
+  fi
 fi
 
 echo "[eval] done (rc=$RESULT_RC). Artifacts in $OUTPUT_DIR"

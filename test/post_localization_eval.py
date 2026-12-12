@@ -30,9 +30,13 @@ a missing baseline shows as n/a and never fails the job.
 
 Usage: post_localization_eval.py "Label=/path/to/output_dir" [...]
            [--mismatch "Label=/path/to/output_dir" ...]
+           [--odom "Label=/path/to/output_dir" ...]
   Positional args are tracking runs. Each --mismatch run (map/world mismatch,
   driven on the arcs path) gets its own table after the tracking one and its
-  section after the tracking sections. Each result dir holds ape_stats.txt /
+  section after the tracking sections. Each --odom run (degraded odometry,
+  arcs path) gets a "Degraded odometry" table (odom / ground-truth path-length
+  ratio from odom_ratio.txt, plus APE and the jazzy baseline) and its section
+  after the mismatch ones. Each result dir holds ape_stats.txt /
   motion_stats.txt / trajectory_map.png /
   ape_plot_raw.png. With no args it falls back to a single unlabelled section
   from the OUTPUT_DIR env var.
@@ -189,13 +193,38 @@ def mismatch_details(runs):
             + '\n'.join(lines) + '\n</details>\n')
 
 
-def ape_table(runs, baseline, with_difference=False):
+def read_odom_ratio(out):
+    """Parse OUTPUT_DIR/odom_ratio.txt (key=value lines) into a dict (empty if absent)."""
+    info = {}
+    try:
+        with open(os.path.join(out, 'odom_ratio.txt')) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return info
+    for line in lines:
+        key, sep, val = line.partition('=')
+        if sep:
+            try:
+                info[key.strip()] = float(val)
+            except ValueError:
+                pass
+    return info
+
+
+def ratio_cell(out):
+    """Odometry / ground-truth path-length ratio for the table ('n/a' if missing)."""
+    return _cell(read_odom_ratio(out).get('ratio'), 3)
+
+
+def ape_table(runs, baseline, with_difference=False, with_ratio=False):
     """Markdown table: this run vs the jazzy baseline for each trajectory shape."""
     rows = [
         '| shape ' + ('| Difference ' if with_difference else '')
+        + ('| odom/GT path ' if with_ratio else '')
         + '| trans rmse (m) | jazzy | delta '
         '| rot rmse (deg) | jazzy | delta | rot max (deg) | jazzy | delta |',
-        '|---|' + ('---|' if with_difference else '') + '---|---|---|---|---|---|---|---|---|',
+        '|---|' + ('---|' if with_difference else '') + ('---|' if with_ratio else '')
+        + '---|---|---|---|---|---|---|---|---|',
     ]
     for _, out in runs:
         shape = shape_of(out)
@@ -208,7 +237,8 @@ def ape_table(runs, baseline, with_difference=False):
             b = base.get(kind, {}).get(key)
             cells += [_cell(c, prec), _cell(b, prec), _delta(c, b, prec)]
         diff = f'{difference_cell(read_mismatch(out))} | ' if with_difference else ''
-        rows.append(f'| {shape} | {diff}' + ' | '.join(cells) + ' |')
+        ratio = f'{ratio_cell(out)} | ' if with_ratio else ''
+        rows.append(f'| {shape} | {diff}{ratio}' + ' | '.join(cells) + ' |')
     return '\n'.join(rows) + '\n'
 
 
@@ -392,26 +422,28 @@ def main():
     branch = os.environ.get('BASELINE_BRANCH', 'jazzy')
 
     # "Label=dir" pairs; fall back to a single unlabelled OUTPUT_DIR section.
-    runs, mismatch = [], []
+    runs, mismatch, odom = [], [], []
+    groups = {'--mismatch': mismatch, '--odom': odom}
     args = sys.argv[1:]
     while args:
         arg = args.pop(0)
         target = runs
-        if arg == '--mismatch':
+        flag = arg.split('=', 1)[0]
+        if arg in groups:
             if not args:
-                sys.exit('--mismatch needs a "Label=dir" argument')
-            arg, target = args.pop(0), mismatch
-        elif arg.startswith('--mismatch='):
-            arg, target = arg.split('=', 1)[1], mismatch
+                sys.exit(f'{arg} needs a "Label=dir" argument')
+            arg, target = args.pop(0), groups[arg]
+        elif flag in groups and '=' in arg:
+            arg, target = arg.split('=', 1)[1], groups[flag]
         label, _, path = arg.partition('=')
         target.append((label.strip(), path.strip()))
-    if not runs and not mismatch:
+    if not runs and not mismatch and not odom:
         runs = [('', os.environ['OUTPUT_DIR'])]
 
     baseline, base_url = {}, ''
     if token and repo:
         shapes = []
-        for _, out in runs + mismatch:
+        for _, out in runs + mismatch + odom:
             if shape_of(out) not in shapes:
                 shapes.append(shape_of(out))
         baseline, base_url = fetch_baseline(repo, token, branch, run_id, shapes)
@@ -430,6 +462,14 @@ def main():
             '### Map/world mismatch (arcs path)\n\n'
             + ape_table(mismatch, baseline, with_difference=True) + '\n'
             + mismatch_details(mismatch))
+    if odom:
+        table += (
+            '### Degraded odometry (arcs path)\n\n'
+            'DiffDrive `wheel_radius` is scaled in the simulated robot, so odometry '
+            'reads too long in translation and rotation while the true motion is '
+            'unchanged. "odom/GT path" is the odometry path length divided by the '
+            'ground-truth path length (it should be close to the scale).\n\n'
+            + ape_table(odom, baseline, with_ratio=True) + '\n')
 
     summary = os.environ.get('GITHUB_STEP_SUMMARY')
     if summary:
@@ -440,7 +480,7 @@ def main():
         print(table)
         return
 
-    blocks = ''.join(section(repo, token, pr, label, out) for label, out in runs + mismatch)
+    blocks = ''.join(section(repo, token, pr, label, out) for label, out in runs + mismatch + odom)
     body = (
         f'{MARKER}\n'
         f'{heading}'

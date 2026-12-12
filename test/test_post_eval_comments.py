@@ -258,5 +258,74 @@ class MismatchTableTest(unittest.TestCase):
         self.assertEqual(len(table.splitlines()[0].split('|')), 12)
 
 
+class OdomTableTest(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self._t = tempfile.TemporaryDirectory()
+        self.addCleanup(self._t.cleanup)
+
+    def _dir(self, name, files=None):
+        d = os.path.join(self._t.name, name)
+        os.makedirs(d)
+        for fname, text in (files or {}).items():
+            with open(os.path.join(d, fname), 'w') as f:
+                f.write(text)
+        return d
+
+    def _run_main(self, argv, baseline=None):
+        import io
+        import contextlib
+        buf = io.StringIO()
+        env = {k: v for k, v in os.environ.items()
+               if k not in ('GITHUB_TOKEN', 'GITHUB_REPOSITORY', 'PR_NUMBER',
+                            'GITHUB_STEP_SUMMARY')}
+        with mock.patch.object(sys, 'argv', ['x'] + argv), \
+                mock.patch.dict(os.environ, env, clear=True), \
+                contextlib.redirect_stdout(buf), \
+                contextlib.redirect_stderr(io.StringIO()):
+            ape.main()
+        return buf.getvalue()
+
+    def test_ratio_and_ape_in_odom_table(self):
+        d = self._dir('localization_eval_odom', {
+            'odom_ratio.txt': 'odom_path=14.4\ngt_path=12.0\nratio=1.200\n',
+            'ape_stats.txt': '       rmse\t0.250000\n       max\t0.500000\n'})
+        table = ape.ape_table([('x', d)], {}, with_ratio=True)
+        lines = table.splitlines()
+        self.assertIn('| shape | odom/GT path |', lines[0])
+        self.assertEqual(len(lines[0].split('|')), 13)
+        self.assertTrue(lines[2].startswith('| odom | 1.200 | 0.250 | n/a |'))
+
+    def test_missing_ratio_is_na(self):
+        d = self._dir('localization_eval_odom')
+        table = ape.ape_table([('x', d)], {}, with_ratio=True)
+        self.assertTrue(table.splitlines()[2].startswith('| odom | n/a | n/a |'))
+
+    def test_main_odom_section_present_only_with_flag(self):
+        full = self._dir('localization_eval_full')
+        odom = self._dir('localization_eval_odom', {'odom_ratio.txt': 'ratio=1.190\n'})
+        mism = self._dir('localization_eval_unmapped', {'mismatch.txt': 'side=world\n'})
+        base_args = ['Full=' + full, '--mismatch', 'U=' + mism]
+        without = self._run_main(base_args)
+        self.assertNotIn('Degraded odometry', without)
+        for form in (['--odom', 'O=' + odom], ['--odom=O=' + odom]):
+            with_odom = self._run_main(base_args + form)
+            self.assertIn('### Degraded odometry (arcs path)', with_odom)
+            self.assertIn('| odom | 1.190 |', with_odom)
+            # tracking and mismatch tables are unchanged; the odom block only appends
+            self.assertTrue(with_odom.startswith(without.rstrip('\n')))
+
+    def test_odom_only_does_not_fall_back_to_output_dir(self):
+        odom = self._dir('localization_eval_odom')
+        out = self._run_main(['--odom', 'O=' + odom])
+        self.assertIn('Degraded odometry', out)
+
+    def test_tracking_table_unchanged_by_ratio_flag_off(self):
+        d = self._dir('localization_eval_arcs', {'odom_ratio.txt': 'ratio=1.2\n'})
+        table = ape.ape_table([('x', d)], {})
+        self.assertNotIn('odom/GT', table)
+        self.assertEqual(len(table.splitlines()[0].split('|')), 12)
+
+
 if __name__ == '__main__':
     unittest.main()

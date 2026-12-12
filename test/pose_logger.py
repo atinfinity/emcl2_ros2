@@ -25,7 +25,9 @@ Subscribes to /ground_truth (nav_msgs/Odometry) and /mcl_pose
 so the files stay valid even if the node is killed — this avoids the rosbag2
 finalize step that is fragile under heavy load in CI.
 
-Usage: pose_logger.py <gt_out.tum> <est_out.tum>
+Usage: pose_logger.py <gt_out.tum> <est_out.tum> [<odom_out.tum>]
+
+The optional third file logs /odom (nav_msgs/Odometry) the same way.
 """
 
 import sys
@@ -43,7 +45,7 @@ def tum_line(stamp, p, q):
 
 
 class PoseLogger(Node):
-    def __init__(self, gt_path, est_path):
+    def __init__(self, gt_path, est_path, odom_path=None):
         super().__init__('pose_logger')
         self.gt_f = open(gt_path, 'w')
         self.est_f = open(est_path, 'w')
@@ -52,6 +54,10 @@ class PoseLogger(Node):
         self.create_subscription(Odometry, 'ground_truth', self.on_gt, qos)
         self.create_subscription(
             PoseWithCovarianceStamped, 'mcl_pose', self.on_est, qos)
+        self.odom_f = None
+        if odom_path:
+            self.odom_f = open(odom_path, 'w')
+            self.create_subscription(Odometry, 'odom', self.on_odom, qos)
         self.n_gt = 0
         self.n_est = 0
 
@@ -69,17 +75,26 @@ class PoseLogger(Node):
         self.est_f.flush()
         self.n_est += 1
 
+    def on_odom(self, msg):
+        p = msg.pose.pose.position
+        q = msg.pose.pose.orientation
+        self.odom_f.write(tum_line(msg.header.stamp, p, q))
+        self.odom_f.flush()
+
     def close(self):
         self.get_logger().info(f'logged gt={self.n_gt} est={self.n_est}')
         self.gt_f.close()
         self.est_f.close()
+        if self.odom_f:
+            self.odom_f.close()
 
 
 def main():
     gt_path = sys.argv[1]
     est_path = sys.argv[2]
     rclpy.init()
-    node = PoseLogger(gt_path, est_path)
+    odom_path = sys.argv[3] if len(sys.argv) > 3 else None
+    node = PoseLogger(gt_path, est_path, odom_path)
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:
