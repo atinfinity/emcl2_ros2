@@ -253,6 +253,44 @@ def section(repo, token, pr, label, out):
     return ''.join(parts)
 
 
+def _ok(status):
+    return 200 <= status < 300
+
+
+def post_sticky(repo, pr, token, body):
+    """
+    Post/update the single APE comment; return 0 on success, 1 on failure.
+
+    Uses the lowest-id comment carrying MARKER, then deletes duplicates after the
+    write succeeds. Nothing is posted if the comment list cannot be read.
+    """
+    base = f'/repos/{repo}/issues'
+    status, comments = api('GET', f'{base}/{pr}/comments?per_page=100', token)
+    if status != 200 or not isinstance(comments, list):
+        print(f'listing comments failed ({status})', file=sys.stderr)
+        return 1
+    mine = sorted((c for c in comments
+                   if isinstance(c, dict) and 'id' in c and MARKER in (c.get('body') or '')),
+                  key=lambda c: c['id'])
+    if mine:
+        keep_id = mine[0]['id']
+        st, _ = api('PATCH', f'{base}/comments/{keep_id}', token, {'body': body})
+        print(f'updated comment {keep_id}')
+    else:
+        keep_id = None
+        st, _ = api('POST', f'{base}/{pr}/comments', token, {'body': body})
+        print('created comment')
+    if not _ok(st):
+        print(f'writing the comment failed ({st})', file=sys.stderr)
+        return 1
+    for c in mine:
+        if c['id'] != keep_id:
+            st, _ = api('DELETE', f'{base}/comments/{c["id"]}', token)
+            if not _ok(st):
+                print(f'deleting stale comment {c["id"]} failed ({st})', file=sys.stderr)
+    return 0
+
+
 def main():
     token = os.environ.get('GITHUB_TOKEN', '')
     repo = os.environ.get('GITHUB_REPOSITORY', '')
@@ -322,16 +360,8 @@ def main():
     )
 
     # Sticky comment: update the existing marker comment if present, else create.
-    _, comments = api('GET', f'/repos/{repo}/issues/{pr}/comments?per_page=100', token)
-    existing = next(
-        (c for c in comments if isinstance(c, dict) and MARKER in c.get('body', '')), None)
-    if existing:
-        api('PATCH', f'/repos/{repo}/issues/comments/{existing["id"]}', token, {'body': body})
-        print(f'updated comment {existing["id"]}')
-    else:
-        api('POST', f'/repos/{repo}/issues/{pr}/comments', token, {'body': body})
-        print('created comment')
+    return post_sticky(repo, pr, token, body)
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

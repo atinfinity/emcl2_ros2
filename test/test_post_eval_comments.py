@@ -1,0 +1,173 @@
+# Copyright 2026 emcl2_ros2 developers
+# SPDX-FileCopyrightText: 2026 emcl2_ros2 developers
+# SPDX-License-Identifier: LGPL-3.0-or-later
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Lesser General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the GNU Lesser General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+"""Unit tests for the sticky PR comment ordering in the CI report scripts."""
+
+import os
+import sys
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import post_localization_eval as ape  # noqa: E402
+import post_recovery_eval as rec  # noqa: E402
+
+APE = ape.MARKER
+REC = rec.MARKER
+
+
+class FakeApi:
+    """In-memory issue comments behind the same signature as the scripts' api()."""
+
+    def __init__(self, bodies=()):
+        self.comments = []
+        self.next_id = 1
+        self.calls = []
+        self.fail = {}
+        self.hook = None
+        for b in bodies:
+            self.add(b)
+
+    def add(self, body):
+        self.comments.append({'id': self.next_id, 'body': body})
+        self.next_id += 1
+        return self.next_id - 1
+
+    def layout(self):
+        return [(c['id'], 'A' if APE in c['body'] else 'R' if REC in c['body'] else '?')
+                for c in self.comments]
+
+    def count(self, method):
+        return sum(1 for m, _ in self.calls if m == method)
+
+    def __call__(self, method, path, token, payload=None):
+        self.calls.append((method, path))
+        if self.fail.get(method, 0) > 0:
+            self.fail[method] -= 1
+            return 500, {}
+        if method == 'GET':
+            snapshot = [dict(c) for c in self.comments]
+            if self.hook:
+                hook, self.hook = self.hook, None
+                hook()
+            return 200, snapshot
+        if method == 'POST':
+            return 201, {'id': self.add(payload['body'])}
+        cid = int(path.rsplit('/', 1)[1])
+        found = [c for c in self.comments if c['id'] == cid]
+        if not found:
+            return 404, {}
+        if method == 'PATCH':
+            found[0]['body'] = payload['body']
+        else:
+            self.comments.remove(found[0])
+        return 200, {}
+
+
+def run_ape(fake, text='new'):
+    with mock.patch.object(ape, 'api', fake):
+        return ape.post_sticky('o/r', '1', 't', f'{APE}\n{text}')
+
+
+def run_rec(fake, text='new'):
+    with mock.patch.object(rec, 'api', fake):
+        return rec.post_sticky_below('o/r', '1', 't', f'{REC}\n{text}')
+
+
+class RecoveryOrderTest(unittest.TestCase):
+
+    def test_recovery_first_creates_pending_then_ape_overwrites(self):
+        fake = FakeApi()
+        self.assertEqual(run_rec(fake), 0)
+        self.assertEqual(fake.layout(), [(1, 'A'), (2, 'R')])
+        self.assertIn('Pending', fake.comments[0]['body'])
+        self.assertEqual(run_ape(fake, 'real'), 0)
+        self.assertEqual(fake.layout(), [(1, 'A'), (2, 'R')])
+        self.assertNotIn('Pending', fake.comments[0]['body'])
+        self.assertIn('real', fake.comments[0]['body'])
+
+    def test_correct_order_only_patches(self):
+        for run in (run_rec, run_ape):
+            fake = FakeApi([f'{APE}\nold', f'{REC}\nold'])
+            self.assertEqual(run(fake), 0)
+            self.assertEqual(fake.layout(), [(1, 'A'), (2, 'R')])
+            self.assertEqual(fake.count('POST'), 0)
+            self.assertEqual(fake.count('DELETE'), 0)
+            self.assertEqual(fake.count('PATCH'), 1)
+
+    def test_recovery_only_becomes_ape_then_recovery(self):
+        fake = FakeApi([f'{REC}\nold'])
+        self.assertEqual(run_rec(fake), 0)
+        self.assertEqual(fake.layout(), [(2, 'A'), (3, 'R')])
+
+    def test_reversed_order_is_fixed_in_one_run(self):
+        fake = FakeApi([f'{REC}\nold', f'{APE}\nold'])
+        self.assertEqual(run_rec(fake), 0)
+        self.assertEqual(fake.layout(), [(2, 'A'), (3, 'R')])
+
+    def test_duplicates_collapse_to_lowest_valid_id(self):
+        fake = FakeApi([f'{APE}\na', f'{REC}\nb', f'{REC}\nc', f'{APE}\nd'])
+        self.assertEqual(run_rec(fake), 0)
+        self.assertEqual(fake.layout(), [(1, 'A'), (2, 'R'), (4, 'A')])
+        fake = FakeApi([f'{APE}\na', f'{REC}\nb', f'{REC}\nc', f'{APE}\nd'])
+        self.assertEqual(run_ape(fake), 0)
+        self.assertEqual(fake.layout(), [(1, 'A'), (2, 'R'), (3, 'R')])
+
+    def test_list_failure_posts_nothing(self):
+        for run in (run_rec, run_ape):
+            fake = FakeApi()
+            fake.fail['GET'] = 1
+            self.assertNotEqual(run(fake), 0)
+            self.assertEqual(fake.count('POST'), 0)
+            self.assertEqual(fake.comments, [])
+
+    def test_placeholder_failure_skips_recovery(self):
+        fake = FakeApi()
+        fake.fail['POST'] = 1
+        self.assertNotEqual(run_rec(fake), 0)
+        self.assertEqual(fake.comments, [])
+
+    def test_write_failure_deletes_nothing(self):
+        fake = FakeApi([f'{APE}\na', f'{REC}\nb', f'{REC}\nc'])
+        fake.fail['PATCH'] = 1
+        self.assertNotEqual(run_rec(fake), 0)
+        self.assertEqual(fake.count('DELETE'), 0)
+        self.assertEqual(len(fake.comments), 3)
+
+    def test_delete_failure_is_retried_next_run(self):
+        fake = FakeApi([f'{APE}\na', f'{REC}\nb', f'{REC}\nc'])
+        fake.fail['DELETE'] = 1
+        self.assertEqual(run_rec(fake), 0)
+        self.assertEqual(len(fake.comments), 3)
+        self.assertEqual(run_rec(fake), 0)
+        self.assertEqual(fake.layout(), [(1, 'A'), (2, 'R')])
+
+    def test_concurrent_runs_converge(self):
+        fake = FakeApi()
+        # Run A lists the empty thread; run B finishes completely; A continues.
+        fake.hook = lambda: run_rec(fake, 'B')
+        self.assertEqual(run_rec(fake, 'A'), 0)
+        self.assertEqual(run_rec(fake), 0)
+        self.assertEqual(run_ape(fake), 0)
+        layout = fake.layout()
+        self.assertEqual([m for _, m in layout], ['A', 'R'])
+        self.assertLess(layout[0][0], layout[1][0])
+
+
+if __name__ == '__main__':
+    unittest.main()
