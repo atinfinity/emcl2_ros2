@@ -78,10 +78,30 @@ void ExpResetMcl2::sensorUpdate(double lidar_x, double lidar_y, double lidar_t, 
   alpha_ = nonPenetrationRate(static_cast<int>(particles_.size() * extraction_rate_), map_.get(),
       scan);
   RCLCPP_DEBUG(rclcpp::get_logger("emcl2_node"), "ALPHA: %f / %f", alpha_, alpha_threshold_);
+  last_injected_ = 0;
   if (enable_expansion_resetting_ && alpha_ < alpha_threshold_) {
     RCLCPP_INFO(rclcpp::get_logger("emcl2_node"), "RESET");
     expansionReset();
+    // Global localization already scatters particles; do not count during it.
+    if (global_localizing_) {
+      endEscalationStreak();
+    } else if (escalation_count_ > 0) {
+      consecutive_resets_++;
+      if (consecutive_resets_ >= escalation_count_) {
+        if (injected_scans_ == 0) {
+          RCLCPP_INFO(
+            rclcpp::get_logger("emcl2_node"),
+            "Expansion reset escalation started: %d consecutive expansion resets, "
+            "replacing %.0f%% of the particles with uniform samples on each reset",
+            consecutive_resets_, kEscalationInjectionRate * 100.0);
+        }
+        injectUniformParticles();
+        injected_scans_++;
+      }
+    }
     applyLikelihood(scan, k);
+  } else {
+    endEscalationStreak();
   }
 
   if (normalizeBelief() > 0.000001) {
@@ -145,6 +165,33 @@ void ExpResetMcl2::expansionReset(void)
     p.p_.t_ += ud(rng_) * expansion_radius_orientation_;
     p.w_ = 1.0 / particles_.size();
   }
+}
+
+void ExpResetMcl2::injectUniformParticles(void)
+{
+  const int num = static_cast<int>(particles_.size());
+  const int m = std::max(1, static_cast<int>(num * kEscalationInjectionRate));
+  std::vector<Pose> poses;
+  map_->drawFreePoses(m, poses);
+  // Evenly spaced indices so that the replaced particles do not depend on their order.
+  for (size_t i = 0; i < poses.size(); i++) {
+    Particle & p = particles_[i * num / poses.size()];
+    p.p_ = poses[i];
+    p.w_ = 1.0 / num;
+  }
+  last_injected_ = static_cast<int>(poses.size());
+}
+
+void ExpResetMcl2::endEscalationStreak(void)
+{
+  if (injected_scans_ > 0) {
+    RCLCPP_INFO(
+      rclcpp::get_logger("emcl2_node"),
+      "Expansion reset escalation ended: uniform samples were injected in %d scans",
+      injected_scans_);
+  }
+  consecutive_resets_ = 0;
+  injected_scans_ = 0;
 }
 
 void ExpResetMcl2::applyLikelihood(Scan & scan, double k)

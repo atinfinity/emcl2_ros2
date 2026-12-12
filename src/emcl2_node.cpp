@@ -189,6 +189,7 @@ void EMcl2Node::declareParameter()
   this->declare_parameter("enable_expansion_resetting", true);
   this->declare_parameter("estimate_largest_cluster", false);
   this->declare_parameter("phantom_obstacle_robustness", false);
+  this->declare_parameter("expansion_reset_escalation_count", 0);
   this->declare_parameter("reset_weight_after_resampling", true);
   this->declare_parameter("likelihood_exponent", 6.0);
   this->declare_parameter("global_localization_converged_stddev", 0.3);
@@ -342,6 +343,10 @@ void EMcl2Node::initPF(void)
   bool estimate_largest_cluster = false;
   this->get_parameter("estimate_largest_cluster", estimate_largest_cluster);
   pf_->setEstimateLargestCluster(estimate_largest_cluster);
+
+  int escalation_count = 0;
+  this->get_parameter("expansion_reset_escalation_count", escalation_count);
+  pf_->setExpansionResetEscalationCount(escalation_count);
 
   bool phantom_robust = false;
   this->get_parameter("phantom_obstacle_robustness", phantom_robust);
