@@ -17,9 +17,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <memory>
 #include <thread>
+#include <vector>
 
 #include "emcl2/emcl2_node.hpp"
 
@@ -135,5 +137,110 @@ TEST_F(Emcl2TfTest, first_map_with_scans_pending_in_filter)
 TEST_F(Emcl2TfTest, destroy_active_node_with_scans_pending_in_filter)
 {
   runWithScansPending(false);
+}
+
+TEST_F(Emcl2TfTest, expired_scan_is_dropped_and_fresh_scan_is_processed)
+{
+  // Keep the global /tf and /tf_static so a listener that runs on its own
+  // node receives the transforms as well.
+  const auto options = rclcpp::NodeOptions()
+    .arguments({"--ros-args", "-r", "__ns:=/emcl2_tf_test"})
+    .parameter_overrides({
+      rclcpp::Parameter("transform_tolerance", 0.2),
+      rclcpp::Parameter("bond_heartbeat_period", 0.0)});
+  auto node = std::make_shared<EMcl2Node>(options);
+  auto probe = std::make_shared<rclcpp::Node>("probe", "/emcl2_tf_test");
+  auto map_pub = probe->create_publisher<nav_msgs::msg::OccupancyGrid>(
+    "map", rclcpp::QoS(1).transient_local());
+  auto scan_pub = probe->create_publisher<sensor_msgs::msg::LaserScan>(
+    "scan", rclcpp::SensorDataQoS());
+  auto tf_pub = probe->create_publisher<tf2_msgs::msg::TFMessage>(
+    "/tf_static", tf2_ros::StaticBroadcasterQoS());
+  std::vector<rclcpp::Time> estimates;
+  auto estimate_sub = probe->create_subscription<tf2_msgs::msg::TFMessage>(
+    "/tf", tf2_ros::DynamicListenerQoS(),
+    [&estimates](tf2_msgs::msg::TFMessage::ConstSharedPtr message) {
+      for (const auto & transform : message->transforms) {
+        if (transform.header.frame_id == "map") {
+          estimates.emplace_back(transform.header.stamp);
+        }
+      }
+    });
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(node->get_node_base_interface());
+  executor.add_node(probe);
+  const auto spin_until = [&executor](auto ready, auto timeout) {
+      const auto end = std::chrono::steady_clock::now() + timeout;
+      while (!ready() && std::chrono::steady_clock::now() < end) {
+        executor.spin_some();
+        std::this_thread::sleep_for(5ms);
+      }
+      return ready();
+    };
+
+  ASSERT_EQ(node->configure().label(), "inactive");
+  ASSERT_EQ(node->activate().label(), "active");
+  ASSERT_TRUE(spin_until([&]() {
+      return map_pub->get_subscription_count() == 1 && scan_pub->get_subscription_count() == 1 &&
+             tf_pub->get_subscription_count() == 1 && estimate_sub->get_publisher_count() == 1;
+    }, 5s));
+
+  nav_msgs::msg::OccupancyGrid map;
+  map.info.resolution = 0.1;
+  map.info.width = map.info.height = 20;
+  map.info.origin.orientation.w = 1.0;
+  map.data.resize(400, 0);
+  map.data.front() = 100;
+  map_pub->publish(map);
+
+  sensor_msgs::msg::LaserScan scan;
+  scan.header.frame_id = "base_link";
+  scan.range_max = 10.0;
+  scan.ranges = {1.0F};
+  const auto expired_stamp = probe->now();
+  scan.header.stamp = expired_stamp;
+  scan_pub->publish(scan);
+  // Leave the scan waiting longer than transform_tolerance before releasing TF.
+  EXPECT_FALSE(spin_until([&]() {return !estimates.empty();}, 1s));
+
+  geometry_msgs::msg::TransformStamped odom;
+  odom.header.frame_id = "odom";
+  odom.child_frame_id = "base_footprint";
+  odom.transform.rotation.w = 1.0;
+  auto base = odom;
+  base.header.frame_id = odom.child_frame_id;
+  base.child_frame_id = scan.header.frame_id;
+  tf2_msgs::msg::TFMessage transforms;
+  transforms.transforms = {odom, base};
+  tf_pub->publish(transforms);
+
+  const auto fresh_stamp = probe->now();
+  scan.header.stamp = fresh_stamp;
+  scan_pub->publish(scan);
+  const auto tolerance = rclcpp::Duration(200ms);
+  ASSERT_TRUE(spin_until([&]() {
+      return std::find(estimates.begin(), estimates.end(), fresh_stamp + tolerance) !=
+             estimates.end();
+    }, 5s));
+  EXPECT_EQ(std::count(estimates.begin(), estimates.end(), expired_stamp + tolerance), 0);
+
+  // Leave another scan waiting for a nonexistent frame while shutting down.
+  scan.header.frame_id = "unknown_laser";
+  scan_pub->publish(scan);
+  std::this_thread::sleep_for(50ms);
+  EXPECT_EQ(node->shutdown().label(), "finalized");
+}
+
+TEST_F(Emcl2TfTest, can_immediately_clean_up_and_reconfigure)
+{
+  auto node = std::make_shared<EMcl2Node>();
+  for (int attempt = 0; attempt < 10; ++attempt) {
+    ASSERT_EQ(node->configure().label(), "inactive");
+    ASSERT_EQ(node->cleanup().label(), "unconfigured");
+  }
+
+  // The component can also be dropped while configured.
+  ASSERT_EQ(node->configure().label(), "inactive");
+  node.reset();
 }
 }  // namespace emcl2

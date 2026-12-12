@@ -26,8 +26,11 @@
 #include <tf2_ros/transform_broadcaster.h>
 #include <tf2_ros/transform_listener.h>
 
+#include <future>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 
 #include <geometry_msgs/msg/pose_array.hpp>
 #include <geometry_msgs/msg/pose_with_covariance_stamped.hpp>
@@ -51,9 +54,9 @@ class EMcl2Node : public nav2_util::LifecycleNode
 {
 public:
   explicit EMcl2Node(const rclcpp::NodeOptions & options = rclcpp::NodeOptions());
-  ~EMcl2Node();
+  ~EMcl2Node() override;
 
-  void loop(void);
+  void loop();
 
 protected:
   // Managed-node lifecycle transitions (see nav2_util::LifecycleNode).
@@ -64,6 +67,10 @@ protected:
   nav2_util::CallbackReturn on_shutdown(const rclcpp_lifecycle::State & state) override;
 
 private:
+  // Serialize lifecycle teardown with configuration, and localization state
+  // with callbacks from the TF executor.
+  std::mutex tf_lifecycle_mutex_;
+  std::mutex state_mutex_;
   std::shared_ptr<ExpResetMcl2> pf_;
 
   rclcpp_lifecycle::LifecyclePublisher<geometry_msgs::msg::PoseArray>::SharedPtr
@@ -79,7 +86,6 @@ private:
   std::shared_ptr<
     message_filters::Subscriber<sensor_msgs::msg::LaserScan, rclcpp_lifecycle::LifecycleNode>>
   laser_scan_sub_;
-  std::shared_ptr<tf2_ros::MessageFilter<sensor_msgs::msg::LaserScan>> laser_scan_filter_;
   rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr
     initial_pose_sub_;
   rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_sub_;
@@ -98,8 +104,13 @@ private:
   std::string base_frame_id_;
 
   std::shared_ptr<tf2_ros::TransformBroadcaster> tfb_;
-  std::shared_ptr<tf2_ros::TransformListener> tfl_;
   std::shared_ptr<tf2_ros::Buffer> tf_;
+  std::shared_ptr<tf2_ros::MessageFilter<sensor_msgs::msg::LaserScan>> laser_scan_filter_;
+  std::shared_ptr<tf2_ros::TransformListener> tfl_;
+  rclcpp::CallbackGroup::SharedPtr tf_group_;
+  rclcpp::executors::SingleThreadedExecutor::SharedPtr tf_executor_;
+  std::promise<void> stop_tf_;
+  std::thread tf_thread_;
 
   tf2::Transform latest_tf_;
 
@@ -126,6 +137,8 @@ private:
 
   void initCommunication(void);
   void initTF();
+  void resetCommunication();
+  void updateFromScan();
   void initPF(void);
   std::shared_ptr<LikelihoodFieldMap> initMap(void);
   std::shared_ptr<OdomModel> initOdometry(void);

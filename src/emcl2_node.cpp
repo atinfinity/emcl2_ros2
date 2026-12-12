@@ -59,18 +59,14 @@ EMcl2Node::EMcl2Node(const rclcpp::NodeOptions & options)
 
 EMcl2Node::~EMcl2Node()
 {
-  // Members are destroyed in reverse declaration order, which would free the
-  // buffer before the filter and the listener that still use it.
-  laser_scan_filter_.reset();
-  laser_scan_sub_.reset();
-  tfl_.reset();
-  tfb_.reset();
-  tf_.reset();
+  resetCommunication();
 }
 
 nav2_util::CallbackReturn EMcl2Node::on_configure(const rclcpp_lifecycle::State &)
 {
   RCLCPP_INFO(get_logger(), "Configuring");
+  std::lock_guard<std::mutex> lifecycle_lock(tf_lifecycle_mutex_);
+  std::lock_guard<std::mutex> state_lock(state_mutex_);
   initCommunication();
   initTF();
   return nav2_util::CallbackReturn::SUCCESS;
@@ -79,6 +75,7 @@ nav2_util::CallbackReturn EMcl2Node::on_configure(const rclcpp_lifecycle::State 
 nav2_util::CallbackReturn EMcl2Node::on_activate(const rclcpp_lifecycle::State &)
 {
   RCLCPP_INFO(get_logger(), "Activating");
+  std::lock_guard<std::mutex> lock(state_mutex_);
   particlecloud_pub_->on_activate();
   particle_cloud_pub_->on_activate();
   pose_pub_->on_activate();
@@ -92,6 +89,7 @@ nav2_util::CallbackReturn EMcl2Node::on_activate(const rclcpp_lifecycle::State &
 nav2_util::CallbackReturn EMcl2Node::on_deactivate(const rclcpp_lifecycle::State &)
 {
   RCLCPP_INFO(get_logger(), "Deactivating");
+  std::lock_guard<std::mutex> lock(state_mutex_);
   active_ = false;
   particlecloud_pub_->on_deactivate();
   particle_cloud_pub_->on_deactivate();
@@ -104,21 +102,42 @@ nav2_util::CallbackReturn EMcl2Node::on_deactivate(const rclcpp_lifecycle::State
 nav2_util::CallbackReturn EMcl2Node::on_cleanup(const rclcpp_lifecycle::State &)
 {
   RCLCPP_INFO(get_logger(), "Cleaning up");
+  resetCommunication();
+  return nav2_util::CallbackReturn::SUCCESS;
+}
+
+void EMcl2Node::resetCommunication()
+{
+  std::lock_guard<std::mutex> lifecycle_lock(tf_lifecycle_mutex_);
+  // Join before taking the state lock. A scan already being processed may
+  // still need that lock, and the filter must outlive every TF callback.
+  if (tf_thread_.joinable()) {
+    stop_tf_.set_value();
+    if (rclcpp::ok(get_node_base_interface()->get_context())) {
+      tf_executor_->cancel();
+    }
+    tf_thread_.join();
+  }
+  tf_executor_.reset();
+
+  std::lock_guard<std::mutex> state_lock(state_mutex_);
+  active_ = false;
+  tfl_.reset();
+  laser_scan_filter_.reset();
+  laser_scan_sub_.reset();
+  tf_.reset();
+  tfb_.reset();
+  tf_group_.reset();
   particlecloud_pub_.reset();
   particle_cloud_pub_.reset();
   pose_pub_.reset();
   alpha_pub_.reset();
-  laser_scan_filter_.reset();
-  laser_scan_sub_.reset();
   initial_pose_sub_.reset();
   map_sub_.reset();
   global_loc_srv_.reset();
   reinit_global_loc_srv_.reset();
   nomotion_update_srv_.reset();
   set_initial_pose_srv_.reset();
-  tfb_.reset();
-  tfl_.reset();
-  tf_.reset();
   pf_.reset();
   init_pf_ = false;
   scan_receive_ = false;
@@ -126,12 +145,13 @@ nav2_util::CallbackReturn EMcl2Node::on_cleanup(const rclcpp_lifecycle::State &)
   initialpose_receive_ = false;
   init_request_ = false;
   simple_reset_request_ = false;
-  return nav2_util::CallbackReturn::SUCCESS;
 }
 
 nav2_util::CallbackReturn EMcl2Node::on_shutdown(const rclcpp_lifecycle::State &)
 {
   RCLCPP_INFO(get_logger(), "Shutting down");
+  resetCommunication();
+  destroyBond();
   return nav2_util::CallbackReturn::SUCCESS;
 }
 
@@ -178,11 +198,6 @@ void EMcl2Node::initCommunication(void)
   pose_pub_ = create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>("mcl_pose", 2);
   alpha_pub_ = create_publisher<std_msgs::msg::Float32>("alpha", 2);
 
-  // Subscribe here, but connect the tf2 MessageFilter (and the cbScan callback)
-  // in initTF() once the tf buffer exists.
-  laser_scan_sub_ = std::make_shared<
-    message_filters::Subscriber<sensor_msgs::msg::LaserScan, rclcpp_lifecycle::LifecycleNode>>(
-          this, "scan", rmw_qos_profile_sensor_data);
   initial_pose_sub_ = create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
           "initialpose", 2,
           std::bind(&EMcl2Node::initialPoseReceived, this, std::placeholders::_1));
@@ -220,19 +235,25 @@ void EMcl2Node::initCommunication(void)
 
 void EMcl2Node::initTF(void)
 {
-  // The filter holds a reference to the buffer and cancels its pending
-  // transform requests on destruction, so it must go before the buffer.
-  laser_scan_filter_.reset();
-  tfb_.reset();
-  tfl_.reset();
-  tf_.reset();
-
+  // Feed scans, TF updates, and wait timers through the same executor so a
+  // transform arrival cannot race a pending request's insertion or timeout.
+  tf_group_ = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive, false);
+  rclcpp::SubscriptionOptions scan_options;
+  scan_options.callback_group = tf_group_;
+  laser_scan_sub_ = std::make_shared<
+    message_filters::Subscriber<sensor_msgs::msg::LaserScan, rclcpp_lifecycle::LifecycleNode>>(
+          this, "scan", rmw_qos_profile_sensor_data, scan_options);
   tf_ = std::make_shared<tf2_ros::Buffer>(get_clock());
-  auto timer_interface = std::make_shared<tf2_ros::CreateTimerROS>(
-          get_node_base_interface(), get_node_timers_interface(),
-          create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive, false));
-  tf_->setCreateTimerInterface(timer_interface);
-  tfl_ = std::make_shared<tf2_ros::TransformListener>(*tf_);
+  tf_->setCreateTimerInterface(
+    std::make_shared<tf2_ros::CreateTimerROS>(
+      get_node_base_interface(), get_node_timers_interface(), tf_group_));
+  auto tf_options = tf2_ros::detail::get_default_transform_listener_sub_options();
+  auto static_options = tf2_ros::detail::get_default_transform_listener_static_sub_options();
+  tf_options.callback_group = tf_group_;
+  static_options.callback_group = tf_group_;
+  tfl_ = std::make_shared<tf2_ros::TransformListener>(
+    *tf_, this, false, tf2_ros::DynamicListenerQoS(), tf2_ros::StaticListenerQoS(),
+    tf_options, static_options);
   tfb_ = std::make_shared<tf2_ros::TransformBroadcaster>(shared_from_this());
   latest_tf_ = tf2::Transform::getIdentity();
 
@@ -243,6 +264,16 @@ void EMcl2Node::initTF(void)
           get_node_clock_interface(), tf2::durationFromSec(transform_tolerance_));
   laser_scan_filter_->registerCallback(
           std::bind(&EMcl2Node::cbScan, this, std::placeholders::_1));
+
+  rclcpp::ExecutorOptions executor_options;
+  executor_options.context = get_node_base_interface()->get_context();
+  tf_executor_ = std::make_shared<rclcpp::executors::SingleThreadedExecutor>(executor_options);
+  tf_executor_->add_callback_group(tf_group_, get_node_base_interface());
+  stop_tf_ = std::promise<void>();
+  tf_thread_ = std::thread(
+    [executor = tf_executor_, stopped = stop_tf_.get_future()]() {
+      executor->spin_until_future_complete(stopped);
+    });
 }
 
 void EMcl2Node::initPF(void)
@@ -311,6 +342,10 @@ std::shared_ptr<LikelihoodFieldMap> EMcl2Node::initMap(void)
 
 void EMcl2Node::receiveMap(const nav_msgs::msg::OccupancyGrid::ConstSharedPtr msg)
 {
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  if (!map_sub_) {
+    return;
+  }
   map_ = *msg;
   map_receive_ = true;
   RCLCPP_INFO(get_logger(), "Received map.");
@@ -325,17 +360,19 @@ void EMcl2Node::receiveMap(const nav_msgs::msg::OccupancyGrid::ConstSharedPtr ms
 
 void EMcl2Node::cbScan(const sensor_msgs::msg::LaserScan::ConstSharedPtr msg)
 {
+  std::lock_guard<std::mutex> lock(state_mutex_);
   if (active_ && init_pf_) {
     scan_receive_ = true;
     scan_time_stamp_ = msg->header.stamp;
     scan_frame_id_ = msg->header.frame_id;
     pf_->setScan(msg);
-    loop();  // run one motion + sensor update per scan
+    updateFromScan();  // run one motion + sensor update per scan
   }
 }
 
 void EMcl2Node::setInitialPose(double x, double y, double t)
 {
+  std::lock_guard<std::mutex> lock(state_mutex_);
   init_x_ = x;
   init_y_ = y;
   init_t_ = t;
@@ -356,7 +393,7 @@ void EMcl2Node::setInitialPose(double x, double y, double t)
       }
     }
   } else {
-    // Defer to loop(); it runs pf_->initialize() consistently with the update.
+    // Defer to updateFromScan(); it runs pf_->initialize() consistently with the update.
     init_request_ = true;
   }
 }
@@ -386,13 +423,20 @@ void EMcl2Node::cbNomotionUpdate(
   RCLCPP_INFO(get_logger(), "Run request_nomotion_update service");
   // emcl2 already runs one update per scan, so force an extra sensor update on
   // the latest scan by clearing the sequence guard and running the loop once.
+  std::lock_guard<std::mutex> lock(state_mutex_);
   if (active_ && init_pf_ && scan_receive_) {
     pf_->clearProcessedScan();
-    loop();
+    updateFromScan();
   }
 }
 
-void EMcl2Node::loop(void)
+void EMcl2Node::loop()
+{
+  std::lock_guard<std::mutex> lock(state_mutex_);
+  updateFromScan();
+}
+
+void EMcl2Node::updateFromScan()
 {
   if (init_pf_) {
     if (init_request_) {
@@ -591,6 +635,7 @@ bool EMcl2Node::getLidarPose(double & x, double & y, double & yaw, bool & inv)
 void EMcl2Node::cbSimpleReset(
   const std_srvs::srv::Empty::Request::ConstSharedPtr, std_srvs::srv::Empty::Response::SharedPtr)
 {
+  std::lock_guard<std::mutex> lock(state_mutex_);
   simple_reset_request_ = true;
 }
 
