@@ -89,6 +89,7 @@ void Mcl::resampling(void)
   for (size_t i = 0; i < particles_.size(); i++) {
     particles_[i] = old[chosen[i]];
   }
+  resetWeight();
 }
 
 void Mcl::motionUpdate(double x, double y, double t)
@@ -191,32 +192,25 @@ void Mcl::meanPose(
   }
   const size_t num = ps.size();
 
-  double x, y, t, t2;
-  x = y = t = t2 = 0.0;
+  double x, y, st, ct;
+  x = y = st = ct = 0.0;
   for (const auto * p : ps) {
     x += p->p_.x_;
     y += p->p_.y_;
-    t += p->p_.t_;
-    t2 += normalizeAngle(p->p_.t_ + M_PI);
+    st += sin(p->p_.t_);
+    ct += cos(p->p_.t_);
   }
 
   x_mean = x / num;
   y_mean = y / num;
-  t_mean = t / num;
-  double t2_mean = t2 / num;
+  t_mean = atan2(st, ct);
 
-  double xx, yy, tt, tt2;
-  xx = yy = tt = tt2 = 0.0;
+  double xx, yy, tt;
+  xx = yy = tt = 0.0;
   for (const auto * p : ps) {
     xx += pow(p->p_.x_ - x_mean, 2);
     yy += pow(p->p_.y_ - y_mean, 2);
     tt += pow(normalizeAngle(p->p_.t_ - t_mean), 2);
-    tt2 += pow(normalizeAngle(p->p_.t_ + M_PI) - t2_mean, 2);
-  }
-
-  if (tt > tt2) {
-    tt = tt2;
-    t_mean = normalizeAngle(t2_mean - M_PI);
   }
 
   size_t denom = num > 1 ? num - 1 : 1;

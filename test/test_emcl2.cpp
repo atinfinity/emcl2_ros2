@@ -23,6 +23,7 @@
 #include <vector>
 
 #include <nav_msgs/msg/occupancy_grid.hpp>
+#include <sensor_msgs/msg/laser_scan.hpp>
 
 #include "emcl2/ExpResetMcl2.hpp"
 #include "emcl2/LikelihoodFieldMap.hpp"
@@ -90,6 +91,13 @@ emcl2::Scan makeScanThroughWall(int scan_increment)
   }
   return scan;
 }
+
+class ResamplingExposedPf : public emcl2::ExpResetMcl2
+{
+public:
+  using emcl2::ExpResetMcl2::ExpResetMcl2;
+  using emcl2::ExpResetMcl2::resampling;
+};
 
 }  // namespace
 
@@ -234,6 +242,91 @@ TEST(MclTest, meanPoseHandlesAngleWraparound)
   pf->meanPose(x, y, t, xd, yd, td, xy, yt, tx);
 
   EXPECT_NEAR(std::fabs(t), M_PI, 0.06);
+}
+
+TEST(MclTest, meanPoseStraddlingPiGivesHeadingNearPi)
+{
+  auto pf = makePf(2, emcl2::Pose(0.0, 0.0, 0.0));
+  pf->particles_[0].p_.t_ = 3.1;
+  pf->particles_[1].p_.t_ = -3.1;
+
+  double x, y, t, xd, yd, td, xy, yt, tx;
+  pf->meanPose(x, y, t, xd, yd, td, xy, yt, tx);
+
+  EXPECT_NEAR(std::fabs(t), M_PI, 0.05);
+  EXPECT_LT(td, 0.01);
+}
+
+TEST(MclTest, meanPoseAcceptsUnnormalizedHeadings)
+{
+  auto pf = makePf(2, emcl2::Pose(0.0, 0.0, 0.0));
+  pf->particles_[0].p_.t_ = 2.0 * M_PI + 0.1;
+  pf->particles_[1].p_.t_ = 0.1;
+
+  double x, y, t, xd, yd, td, xy, yt, tx;
+  pf->meanPose(x, y, t, xd, yd, td, xy, yt, tx);
+
+  EXPECT_NEAR(t, 0.1, 1e-9);
+  EXPECT_NEAR(td, 0.0, 1e-9);
+}
+
+TEST(MclTest, resamplingResetsWeightsToUniform)
+{
+  const int n = 20;
+  auto map = std::make_shared<emcl2::LikelihoodFieldMap>(makeMap(10, 10, 0.1), 0.2);
+  auto om = std::make_shared<emcl2::OdomModel>(0.1, 0.1, 0.1, 0.1);
+  ResamplingExposedPf pf(
+    emcl2::Pose(0.5, 0.5, 0.0), n, makeScan(), om, map, 0.5, 0.1, 0.2, 0.1, 0.1, false, true);
+  for (int i = 0; i < n; i++) {
+    pf.particles_[i].w_ = (i + 1.0) * 2.0 / (n * (n + 1.0));
+  }
+
+  pf.resampling();
+
+  for (const auto & p : pf.particles_) {
+    EXPECT_DOUBLE_EQ(p.w_, 1.0 / n);
+  }
+}
+
+TEST(MclTest, sensorUpdateLeavesUniformWeightsAfterResampling)
+{
+  const int n = 20;
+  auto pf = makePf(n, emcl2::Pose(0.5, 0.5, 0.0));
+  auto msg = std::make_shared<sensor_msgs::msg::LaserScan>();
+  msg->angle_min = -0.2;
+  msg->angle_max = 0.2;
+  msg->angle_increment = 0.01;
+  msg->ranges.assign(41, 3.0);
+  pf->setScan(msg);
+
+  pf->sensorUpdate(0.5, 0.5, 0.0, false);
+
+  for (const auto & p : pf->particles_) {
+    EXPECT_NEAR(p.w_, 1.0 / n, 1e-12);
+  }
+}
+
+TEST(MclTest, expansionResetKeepsHeadingNormalized)
+{
+  auto map = std::make_shared<emcl2::LikelihoodFieldMap>(makeMap(10, 10, 0.1), 0.2);
+  auto om = std::make_shared<emcl2::OdomModel>(0.1, 0.1, 0.1, 0.1);
+  // alpha_threshold > 1 forces the expansion reset on every sensor update.
+  emcl2::ExpResetMcl2 pf(
+    emcl2::Pose(0.5, 0.5, M_PI - 0.01), 50, makeScan(), om, map, 2.0, 0.05, 3.0, 0.5, 0.1, false,
+    true);
+  auto msg = std::make_shared<sensor_msgs::msg::LaserScan>();
+  msg->angle_min = -0.2;
+  msg->angle_max = 0.2;
+  msg->angle_increment = 0.01;
+  msg->ranges.assign(41, 3.0);
+  pf.setScan(msg);
+
+  pf.sensorUpdate(0.5, 0.5, 0.0, false);
+
+  for (const auto & p : pf.particles_) {
+    EXPECT_GE(p.p_.t_, -M_PI);
+    EXPECT_LE(p.p_.t_, M_PI);
+  }
 }
 
 TEST(MclTest, initializeResetsParticles)

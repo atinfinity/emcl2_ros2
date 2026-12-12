@@ -172,6 +172,7 @@ void Particle::sensorReset(
         // p_.y_ = cy + d * std::cos(theta);
 
   p_.t_ -= theta_delta;
+  p_.normalizeAngle();
 }
 
 }  // namespace emcl2

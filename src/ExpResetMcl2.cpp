@@ -137,7 +137,7 @@ void ExpResetMcl2::expansionReset(void)
 
     p.p_.x_ += length * cos(direction);
     p.p_.y_ += length * sin(direction);
-    p.p_.t_ += ud(rng_) * expansion_radius_orientation_;
+    p.p_.t_ = normalizeAngle(p.p_.t_ + ud(rng_) * expansion_radius_orientation_);
     p.w_ = 1.0 / particles_.size();
   }
 }
