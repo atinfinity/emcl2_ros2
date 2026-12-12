@@ -72,7 +72,7 @@ void Mcl::setLikelihoodExponent(double k)
 
 double Mcl::effectiveLikelihoodExponent(void) const
 {
-  return global_localizing_ ? 1.0 : likelihood_exponent_;
+  return (global_localizing_ || escalation_tempering_) ? 1.0 : likelihood_exponent_;
 }
 
 double Mcl::positionSpread(void) const

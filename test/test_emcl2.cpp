@@ -1044,3 +1044,127 @@ TEST(EscalationTest, simpleResetRestartsTheCountingEvenWithoutGlobalMode)
   EXPECT_EQ(pf->consecutiveExpansionResets(), 1);
   EXPECT_EQ(pf->lastInjectedParticles(), 0);
 }
+
+namespace
+{
+class TemperingExposedPf : public emcl2::ExpResetMcl2
+{
+public:
+  using emcl2::ExpResetMcl2::ExpResetMcl2;
+  double k() const {return effectiveLikelihoodExponent();}
+};
+
+std::shared_ptr<TemperingExposedPf> makeTemperingPf(int n, int escalation_count)
+{
+  auto om = std::make_shared<emcl2::OdomModel>(0.1, 0.1, 0.1, 0.1);
+  auto pf = std::make_shared<TemperingExposedPf>(
+    emcl2::Pose(0.5, 2.0, 0.0), n, makeScan(), om, makeWallGrid(), 0.5, 0.0, 0.0, 0.1, 0.1,
+    false, true);
+  pf->setExpansionResetEscalationCount(escalation_count);
+  pf->setLikelihoodExponent(6.0);
+  return pf;
+}
+
+// A scan that matches the wall, with the particles spread 2 m along the wall.
+void spreadQuietScan(emcl2::ExpResetMcl2 & pf)
+{
+  for (size_t i = 0; i < pf.particles_.size(); i++) {
+    pf.particles_[i].p_ = emcl2::Pose(0.5, i % 2 ? 1.0 : 3.0, 0.0);
+  }
+  auto msg = std::make_shared<sensor_msgs::msg::LaserScan>();
+  msg->angle_min = -0.2;
+  msg->angle_max = 0.2;
+  msg->angle_increment = 0.01;
+  msg->ranges.assign(41, 0.5);
+  pf.setScan(msg);
+  pf.sensorUpdate(0.0, 0.0, 0.0, false);
+}
+}  // namespace
+
+TEST(EscalationTest, temperingStartsOneScanBeforeTheInjection)
+{
+  const int count = 4;
+  auto pf = makeTemperingPf(100, count);
+  for (int i = 1; i < count - 1; i++) {
+    firingScan(*pf);
+    EXPECT_FALSE(pf->isEscalationTempering()) << "scan " << i;
+    EXPECT_EQ(pf->k(), 6.0);
+  }
+  firingScan(*pf);  // reset N-1: the next reset injects
+  EXPECT_EQ(pf->lastInjectedParticles(), 0);
+  EXPECT_TRUE(pf->isEscalationTempering());
+  EXPECT_EQ(pf->k(), 1.0);  // k of the first injecting scan
+  firingScan(*pf);
+  EXPECT_GT(pf->lastInjectedParticles(), 0);
+  EXPECT_TRUE(pf->isEscalationTempering());
+}
+
+TEST(EscalationTest, temperingEndsOnlyWhenInjectionStoppedAndSpreadIsSmall)
+{
+  const int count = 3;
+  auto pf = makeTemperingPf(100, count);
+  for (int i = 0; i < count; i++) {
+    firingScan(*pf);
+  }
+  ASSERT_TRUE(pf->isEscalationTempering());
+  // The injection stopped, but the particles are still spread out.
+  spreadQuietScan(*pf);
+  EXPECT_EQ(pf->lastInjectedParticles(), 0);
+  EXPECT_TRUE(pf->isEscalationTempering());
+  EXPECT_EQ(pf->k(), 1.0);
+  // Converged and not injecting.
+  quietScan(*pf);
+  EXPECT_FALSE(pf->isEscalationTempering());
+  EXPECT_EQ(pf->k(), 6.0);
+}
+
+TEST(EscalationTest, temperingStaysWhileInjecting)
+{
+  const int count = 3;
+  auto pf = makeTemperingPf(100, count);
+  for (int i = 1; i <= count + 3; i++) {
+    firingScan(*pf);  // particles are at one point, but the injection goes on
+    EXPECT_EQ(pf->isEscalationTempering(), i >= count - 1) << "scan " << i;
+  }
+}
+
+TEST(EscalationTest, temperingNeedsTheGlobalConvergedThreshold)
+{
+  const int count = 3;
+  auto pf = makeTemperingPf(100, count);
+  pf->setGlobalLocalizationConvergedStddev(0.0);
+  for (int i = 0; i < count + 2; i++) {
+    firingScan(*pf);
+    EXPECT_FALSE(pf->isEscalationTempering());
+    EXPECT_EQ(pf->k(), 6.0);
+  }
+  EXPECT_GT(pf->lastInjectedParticles(), 0);
+}
+
+TEST(EscalationTest, temperingNeverStartsWithoutEscalation)
+{
+  auto pf = makeTemperingPf(100, 0);
+  for (int i = 0; i < 20; i++) {
+    firingScan(*pf);
+    EXPECT_FALSE(pf->isEscalationTempering());
+  }
+}
+
+TEST(EscalationTest, initializeAndSimpleResetEndTempering)
+{
+  const int count = 3;
+  auto pf = makeTemperingPf(100, count);
+  for (int i = 0; i < count; i++) {
+    firingScan(*pf);
+  }
+  ASSERT_TRUE(pf->isEscalationTempering());
+  pf->initialize(0.5, 2.0, 0.0);
+  EXPECT_FALSE(pf->isEscalationTempering());
+  for (int i = 0; i < count; i++) {
+    firingScan(*pf);
+  }
+  ASSERT_TRUE(pf->isEscalationTempering());
+  pf->setGlobalLocalizationConvergedStddev(0.0);
+  pf->simpleReset();
+  EXPECT_FALSE(pf->isEscalationTempering());
+}
