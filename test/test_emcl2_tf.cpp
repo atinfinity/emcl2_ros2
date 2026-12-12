@@ -39,16 +39,23 @@ protected:
   {
     rclcpp::shutdown();
   }
+
+  // Queues scans in the tf2 MessageFilter for a transform that never comes,
+  // delivers the map twice, then optionally cleans up before the node is
+  // destroyed with the scans still pending.
+  void runWithScansPending(bool clean_up);
 };
 
-// Scans waiting in the tf2 MessageFilter for a transform that never comes
-// must not outlive the tf buffer they wait on when the first map arrives.
-TEST_F(Emcl2TfTest, first_map_with_scans_pending_in_filter)
+void Emcl2TfTest::runWithScansPending(bool clean_up)
 {
   const auto options = rclcpp::NodeOptions()
     .arguments({
       "--ros-args", "-r", "__ns:=/emcl2_tf_test", "-r", "/tf_static:=tf_static", "-r", "/tf:=tf"})
-    .parameter_overrides({rclcpp::Parameter("bond_heartbeat_period", 0.0)});
+    .parameter_overrides({
+      rclcpp::Parameter("bond_heartbeat_period", 0.0),
+      // Keep the scans queued for the whole test rather than relying on the
+      // filter's transform requests never timing out.
+      rclcpp::Parameter("transform_tolerance", 30.0)});
   auto node = std::make_shared<EMcl2Node>(options);
   auto probe = std::make_shared<rclcpp::Node>("probe", "/emcl2_tf_test");
   auto map_pub = probe->create_publisher<nav_msgs::msg::OccupancyGrid>(
@@ -110,7 +117,23 @@ TEST_F(Emcl2TfTest, first_map_with_scans_pending_in_filter)
   scan.header.stamp = probe->now();
   scan_pub->publish(scan);
   spin_for(50ms);
-  EXPECT_EQ(node->deactivate().label(), "inactive");
-  EXPECT_EQ(node->cleanup().label(), "unconfigured");
+  if (clean_up) {
+    EXPECT_EQ(node->deactivate().label(), "inactive");
+    EXPECT_EQ(node->cleanup().label(), "unconfigured");
+  }
+}
+
+// The scans must not outlive the tf buffer they wait on when the first map
+// arrives, nor when the node is cleaned up.
+TEST_F(Emcl2TfTest, first_map_with_scans_pending_in_filter)
+{
+  runWithScansPending(true);
+}
+
+// Destroying an active node runs no cleanup, so the destructor alone has to
+// release the filter before the buffer.
+TEST_F(Emcl2TfTest, destroy_active_node_with_scans_pending_in_filter)
+{
+  runWithScansPending(false);
 }
 }  // namespace emcl2

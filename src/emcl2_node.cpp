@@ -57,7 +57,16 @@ EMcl2Node::EMcl2Node(const rclcpp::NodeOptions & options)
   declareParameter();
 }
 
-EMcl2Node::~EMcl2Node() {}
+EMcl2Node::~EMcl2Node()
+{
+  // Members are destroyed in reverse declaration order, which would free the
+  // buffer before the filter and the listener that still use it.
+  laser_scan_filter_.reset();
+  laser_scan_sub_.reset();
+  tfl_.reset();
+  tfb_.reset();
+  tf_.reset();
+}
 
 nav2_util::CallbackReturn EMcl2Node::on_configure(const rclcpp_lifecycle::State &)
 {
