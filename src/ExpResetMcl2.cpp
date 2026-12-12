@@ -146,6 +146,7 @@ void ExpResetMcl2::applyLikelihood(Scan & scan)
     return;
   }
 
+  // For k != 1 the factor (L/L_max)^k is <= 1, so the weight sum shrinks by a factor of at most 1.
   // w *= (L_i / L_max)^k. Dividing by L_max keeps the best particle at a factor
   // of 1, so the weight sum does not underflow for a large k.
   std::vector<double> lik(num);

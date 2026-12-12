@@ -492,7 +492,8 @@ TEST(MclTest, largeLikelihoodExponentStillResamples)
 {
   const int n = 20;
   auto base = makeSpreadPf(n, true, 1.0);
-  auto sharp = makeSpreadPf(n, true, 20.0);
+  // Large enough that the raw L^k overflows to inf without the L_max normalization.
+  auto sharp = makeSpreadPf(n, true, 100.0);
 
   base->sensorUpdate(0.0, 0.0, 0.0, false);
   sharp->sensorUpdate(0.0, 0.0, 0.0, false);
@@ -508,6 +509,37 @@ TEST(MclTest, largeLikelihoodExponentStillResamples)
   EXPECT_LT(distinct(*sharp), static_cast<size_t>(n));
   EXPECT_LE(distinct(*sharp), distinct(*base));
   EXPECT_LT(maxWeightDeviation(*sharp), 1e-12);
+
+  // Without the weight reset the weights left by sensorUpdate stay visible.
+  auto kept = makeSpreadPf(n, false, 100.0);
+  kept->sensorUpdate(0.0, 0.0, 0.0, false);
+  for (const auto & p : kept->particles_) {
+    EXPECT_TRUE(std::isfinite(p.w_));
+  }
+}
+
+namespace
+{
+class ExponentExposedPf : public emcl2::ExpResetMcl2
+{
+public:
+  using emcl2::ExpResetMcl2::ExpResetMcl2;
+  double exponent() const {return likelihood_exponent_;}
+};
+}  // namespace
+
+TEST(MclTest, nonPositiveOrNanLikelihoodExponentFallsBackToOne)
+{
+  auto om = std::make_shared<emcl2::OdomModel>(0.1, 0.1, 0.1, 0.1);
+  ExponentExposedPf pf(
+    emcl2::Pose(0.5, 2.0, 0.0), 5, makeScan(), om, makeWallGrid(), 0.0, 0.05, 0.2, 0.5, 0.1,
+    false, false);
+  for (double k : {0.0, -2.0, std::numeric_limits<double>::quiet_NaN()}) {
+    pf.setLikelihoodExponent(3.0);
+    ASSERT_EQ(pf.exponent(), 3.0);
+    pf.setLikelihoodExponent(k);
+    EXPECT_EQ(pf.exponent(), 1.0);
+  }
 }
 
 TEST(MemoryLifecycleTest, likelihoodFieldMapConstructDestroyLoop)
