@@ -29,6 +29,26 @@ namespace emcl2
 {
 using namespace std::chrono_literals;
 
+namespace
+{
+// Stops the cleanup that nav2_util::LifecycleNode runs from the pre-shutdown
+// callback, to reproduce destroying the node in an already shut down context.
+class NoPreshutdownEMcl2Node : public EMcl2Node
+{
+public:
+  using EMcl2Node::EMcl2Node;
+
+  void on_rcl_preshutdown() override {}
+};
+}  // namespace
+
+enum class Teardown
+{
+  CleanUp,
+  DestroyActive,
+  DestroyAfterShutdown,
+};
+
 class Emcl2TfTest : public ::testing::Test
 {
 protected:
@@ -39,16 +59,19 @@ protected:
 
   void TearDown() override
   {
-    rclcpp::shutdown();
+    if (rclcpp::ok()) {
+      rclcpp::shutdown();
+    }
   }
 
   // Queues scans in the tf2 MessageFilter for a transform that never comes,
   // delivers the map twice, then optionally cleans up before the node is
-  // destroyed with the scans still pending.
-  void runWithScansPending(bool clean_up);
+  // destroyed with the scans still pending, optionally after the context was
+  // shut down.
+  void runWithScansPending(Teardown teardown);
 };
 
-void Emcl2TfTest::runWithScansPending(bool clean_up)
+void Emcl2TfTest::runWithScansPending(Teardown teardown)
 {
   const auto options = rclcpp::NodeOptions()
     .arguments({
@@ -58,7 +81,12 @@ void Emcl2TfTest::runWithScansPending(bool clean_up)
       // Keep the scans queued for the whole test rather than relying on the
       // filter's transform requests never timing out.
       rclcpp::Parameter("transform_tolerance", 30.0)});
-  auto node = std::make_shared<EMcl2Node>(options);
+  std::shared_ptr<EMcl2Node> node;
+  if (teardown == Teardown::DestroyAfterShutdown) {
+    node = std::make_shared<NoPreshutdownEMcl2Node>(options);
+  } else {
+    node = std::make_shared<EMcl2Node>(options);
+  }
   auto probe = std::make_shared<rclcpp::Node>("probe", "/emcl2_tf_test");
   auto map_pub = probe->create_publisher<nav_msgs::msg::OccupancyGrid>(
     "map", rclcpp::QoS(1).transient_local());
@@ -119,9 +147,12 @@ void Emcl2TfTest::runWithScansPending(bool clean_up)
   scan.header.stamp = probe->now();
   scan_pub->publish(scan);
   spin_for(50ms);
-  if (clean_up) {
+  if (teardown == Teardown::CleanUp) {
     EXPECT_EQ(node->deactivate().label(), "inactive");
     EXPECT_EQ(node->cleanup().label(), "unconfigured");
+  } else if (teardown == Teardown::DestroyAfterShutdown) {
+    ASSERT_TRUE(rclcpp::shutdown());
+    EXPECT_FALSE(rclcpp::ok());
   }
 }
 
@@ -129,14 +160,14 @@ void Emcl2TfTest::runWithScansPending(bool clean_up)
 // arrives, nor when the node is cleaned up.
 TEST_F(Emcl2TfTest, first_map_with_scans_pending_in_filter)
 {
-  runWithScansPending(true);
+  runWithScansPending(Teardown::CleanUp);
 }
 
 // Destroying an active node runs no cleanup, so the destructor alone has to
 // release the filter before the buffer.
 TEST_F(Emcl2TfTest, destroy_active_node_with_scans_pending_in_filter)
 {
-  runWithScansPending(false);
+  runWithScansPending(Teardown::DestroyActive);
 }
 
 TEST_F(Emcl2TfTest, expired_scan_is_dropped_and_fresh_scan_is_processed)
@@ -358,5 +389,12 @@ TEST_F(Emcl2TfTest, can_immediately_clean_up_and_reconfigure)
   // The component can also be dropped while configured.
   ASSERT_EQ(node->configure().label(), "inactive");
   node.reset();
+}
+
+// With the pre-shutdown cleanup stopped, the destructor runs with the tf thread
+// still joinable and the context already shut down.
+TEST_F(Emcl2TfTest, destroy_active_node_after_shutdown_with_scans_pending_in_filter)
+{
+  runWithScansPending(Teardown::DestroyAfterShutdown);
 }
 }  // namespace emcl2
