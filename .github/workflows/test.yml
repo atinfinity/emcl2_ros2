@@ -408,7 +408,7 @@ jobs:
         if: ${{ matrix.ref == 'jazzy' }}
         uses: actions/checkout@v5
         with:
-          ref: 4e7a299
+          ref: 4e7a2993a9f731adb2307655317d15804f1e1284
           path: jazzy_code
       - name: Revert the code to jazzy (jazzy arms only)
         if: ${{ matrix.ref == 'jazzy' }}
