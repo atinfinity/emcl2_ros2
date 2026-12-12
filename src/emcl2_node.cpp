@@ -291,15 +291,16 @@ void EMcl2Node::initPF(void)
   this->get_parameter("initial_pose_y", init_pose.y_);
   this->get_parameter("initial_pose_a", init_pose.t_);
 
-  int num_particles;
-  double alpha_th;
-  double ex_rad_pos, ex_rad_ori;
+  // get_parameter() reads the out value, so start from the declared defaults
+  int num_particles = 500;
+  double alpha_th = 0.5;
+  double ex_rad_pos = 0.1, ex_rad_ori = 0.2;
   this->get_parameter("num_particles", num_particles);
   this->get_parameter("alpha_threshold", alpha_th);
   this->get_parameter("expansion_radius_position", ex_rad_pos);
   this->get_parameter("expansion_radius_orientation", ex_rad_ori);
 
-  double extraction_rate, range_threshold;
+  double extraction_rate = 0.1, range_threshold = 0.1;
   bool sensor_reset = false;
   bool enable_expansion_resetting = true;
   this->get_parameter("extraction_rate", extraction_rate);
@@ -324,7 +325,7 @@ void EMcl2Node::initPF(void)
 
 std::shared_ptr<OdomModel> EMcl2Node::initOdometry(void)
 {
-  double ff, fr, rf, rr;
+  double ff = 0.19, fr = 0.0001, rf = 0.13, rr = 0.2;
   this->get_parameter("odom_fw_dev_per_fw", ff);
   this->get_parameter("odom_fw_dev_per_rot", fr);
   this->get_parameter("odom_rot_dev_per_fw", rf);
@@ -334,7 +335,7 @@ std::shared_ptr<OdomModel> EMcl2Node::initOdometry(void)
 
 std::shared_ptr<LikelihoodFieldMap> EMcl2Node::initMap(void)
 {
-  double likelihood_range;
+  double likelihood_range = 0.2;
   this->get_parameter("laser_likelihood_max_dist", likelihood_range);
 
   return std::shared_ptr<LikelihoodFieldMap>(new LikelihoodFieldMap(map_, likelihood_range));

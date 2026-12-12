@@ -122,7 +122,7 @@ private:
   bool scan_receive_;
   bool map_receive_;
   double init_x_, init_y_, init_t_;
-  double transform_tolerance_;
+  double transform_tolerance_ = 0.2;
 
   void publishPose(
     double x, double y, double t, double x_dev, double y_dev, double t_dev, double xy_cov,
