@@ -1,7 +1,7 @@
 # Installs the build dependencies of emcl2 inside the osrf/ros:jazzy-desktop-full
 # container, with the apt packages cached between runs.
 #
-# Cache key: apt-<profile>-v1-<ros-jazzy-rclcpp version>-<ISO week>-<hash of
+# Cache key: apt-<profile>-v1-<ros-$ROS_DISTRO-rclcpp version>-<ISO week>-<hash of
 # package.xml and this file>. The rclcpp version tracks the ROS sync baked into
 # the base image, the week bounds staleness, and the hash changes whenever the
 # dependency list does. On an exact hit `apt update` is skipped entirely.
@@ -27,7 +27,7 @@ runs:
       id: parts
       shell: bash
       run: |
-        ver=$(dpkg-query -W -f='${Version}' ros-jazzy-rclcpp | tr -c 'A-Za-z0-9._-' '_')
+        ver=$(dpkg-query -W -f='${Version}' "ros-$ROS_DISTRO-rclcpp" | tr -c 'A-Za-z0-9._-' '_')
         echo "rclcpp=$ver" >> "$GITHUB_OUTPUT"
         echo "week=$(date +%G-%V)" >> "$GITHUB_OUTPUT"
     - name: Cache apt packages
@@ -52,14 +52,15 @@ runs:
       run: |
         source /opt/ros/$ROS_DISTRO/setup.bash
         install_all() {
-          rosdep install -i -y --from-path "$GITHUB_WORKSPACE" --rosdistro "$ROS_DISTRO"
+          rosdep install -i -y --from-path "$GITHUB_WORKSPACE" --rosdistro "$ROS_DISTRO" || return 1
           if [ "$PROFILE" = sim ]; then
             apt install -y \
               ros-$ROS_DISTRO-nav2-minimal-tb3-sim \
               ros-$ROS_DISTRO-nav2-bringup \
-              python3-pip libgl1-mesa-dri libegl-mesa0 libglx-mesa0
-            pip3 install --break-system-packages evo
+              python3-pip libgl1-mesa-dri libegl-mesa0 libglx-mesa0 || return 1
+            pip3 install --break-system-packages evo || return 1
           fi
+          return 0
         }
         rosdep update
         if [ "$CACHE_HIT" = true ]; then
