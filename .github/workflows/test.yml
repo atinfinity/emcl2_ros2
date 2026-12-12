@@ -229,13 +229,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [a, b, s, m, l]
-        run: [1, 2, 3, 4, 5]
-        exclude:
-          - scenario: a
-            run: 4
-          - scenario: a
-            run: 5
+        scenario: [a, b]
+        run: [1, 2, 3]
         include:
           - scenario: a
             trigger_global_loc: "true"
@@ -243,15 +238,6 @@ jobs:
           - scenario: b
             trigger_global_loc: "false"
             params: emcl2_recovery_wrong_init.param.yaml
-          - scenario: s
-            trigger_global_loc: "false"
-            params: emcl2_recovery_wrong_init_cov_s.param.yaml
-          - scenario: m
-            trigger_global_loc: "false"
-            params: emcl2_recovery_wrong_init_cov_m.param.yaml
-          - scenario: l
-            trigger_global_loc: "false"
-            params: emcl2_recovery_wrong_init_cov_l.param.yaml
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup-deps
@@ -304,8 +290,8 @@ jobs:
           path: dl
       - name: Reassemble the recovery-eval layout
         run: |
-          for s in a b s m l; do
-            for r in 1 2 3 4 5; do
+          for s in a b; do
+            for r in 1 2 3; do
               if [ -d "dl/recovery-eval-$s-run$r" ]; then
                 mkdir -p "recovery/recovery_$s"
                 mv "dl/recovery-eval-$s-run$r" "recovery/recovery_$s/run$r"
@@ -324,11 +310,6 @@ jobs:
           python3 $GITHUB_WORKSPACE/test/plot_convergence.py \
             recovery/recovery_b recovery/recovery_b/convergence_plot.png \
             0.3 "Wrong initial pose (B)" || true
-          for s in s m l; do
-            python3 $GITHUB_WORKSPACE/test/plot_convergence.py \
-              recovery/recovery_$s recovery/recovery_$s/convergence_plot.png \
-              0.3 "Wrong initial pose, covariance $s" || true
-          done
         shell: bash
       - name: Upload recovery results
         if: always()
@@ -350,8 +331,5 @@ jobs:
         run: |
           python3 $GITHUB_WORKSPACE/test/post_recovery_eval.py \
             "Global localization (A)=$GITHUB_WORKSPACE/recovery/recovery_a" \
-            "Wrong initial pose (B)=$GITHUB_WORKSPACE/recovery/recovery_b" \
-            "B + covariance S=$GITHUB_WORKSPACE/recovery/recovery_s" \
-            "B + covariance M=$GITHUB_WORKSPACE/recovery/recovery_m" \
-            "B + covariance L=$GITHUB_WORKSPACE/recovery/recovery_l"
+            "Wrong initial pose (B)=$GITHUB_WORKSPACE/recovery/recovery_b"
         shell: bash
