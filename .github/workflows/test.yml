@@ -130,6 +130,15 @@ jobs:
             drive_path: arcs
             odom_wheel_radius_scale: "1.2"
             informational: true
+          # TEMP sweep (#88), removed before merge
+          - shape: odom_s11
+            drive_path: arcs
+            odom_wheel_radius_scale: "1.1"
+            informational: true
+          - shape: odom_s13
+            drive_path: arcs
+            odom_wheel_radius_scale: "1.3"
+            informational: true
     steps:
       - uses: actions/checkout@v5
       - name: Build and install dependencies
