@@ -466,7 +466,8 @@ def main():
         table += (
             '### Degraded odometry (arcs path)\n\n'
             'DiffDrive `wheel_radius` is scaled in the simulated robot, so odometry '
-            'reads too long in translation and rotation while the true motion is '
+            'scales translation and rotation by that factor (below 1 = reads short) '
+            'while the commanded speed is corrected to keep the true motion '
             'unchanged. "odom/GT path" is the odometry path length divided by the '
             'ground-truth path length (it should be close to the scale).\n\n'
             + ape_table(odom, baseline, with_ratio=True) + '\n')

@@ -12,7 +12,8 @@
 #   RETRIES=<n>                    bringup attempts before giving up (default: 3)
 #   ODOM_WHEEL_RADIUS_SCALE=<f>    scale DiffDrive's wheel_radius by f in the robot
 #                                  SDF (odometry bias; unset = unchanged). Also
-#                                  writes OUTPUT_DIR/odom_ratio.txt (tracking only).
+#                                  writes OUTPUT_DIR/odom_ratio.txt (tracking only)
+#                                  and sets ARC_LIN_SCALE=f for drive_path.py.
 #
 # Odometry degradation (ODOM_WHEEL_RADIUS_SCALE set) writes OUTPUT_DIR/odom_ratio.txt:
 #   odom_path=<m>  gt_path=<m>  ratio=<odom_path/gt_path>
@@ -86,8 +87,10 @@ MAP_ADD_OBSTACLES="${MAP_ADD_OBSTACLES:-}"
 
 # Odometry bias: multiply DiffDrive's wheel_radius in the robot SDF by this
 # factor. The plugin integrates odom (and its odom->base_footprint TF) with the
-# scaled radius while the physical wheels are unchanged, so odometry reads
-# about that factor too long in both translation and rotation. Empty = off.
+# scaled radius while the physical wheels are unchanged, so odometry scales both
+# translation and rotation by that factor (< 1 reads short, > 1 reads long).
+# The same factor is passed to drive_path.py as ARC_LIN_SCALE so the true arc
+# speed stays at its nominal value. Empty = off.
 ODOM_WHEEL_RADIUS_SCALE="${ODOM_WHEEL_RADIUS_SCALE:-}"
 
 echo "[eval] HEADLESS_RENDERING=$HEADLESS_RENDERING  OUTPUT_DIR=$OUTPUT_DIR  RETRIES=$RETRIES"
