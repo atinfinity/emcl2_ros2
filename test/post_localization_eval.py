@@ -185,7 +185,9 @@ def fetch_baseline(repo, token, branch, skip_run=''):
                 continue
             st, arts = api('GET', f'/repos/{repo}/actions/runs/{run["id"]}/artifacts', token)
             if st != 200:
-                raise RuntimeError(f'list artifacts failed ({st})')
+                print(f'[baseline] list artifacts for run {run["id"]} failed ({st})',
+                      file=sys.stderr)
+                continue
             art = next((a for a in arts.get('artifacts', [])
                         if a.get('name') == ARTIFACT_NAME and not a.get('expired')), None)
             if art is None:

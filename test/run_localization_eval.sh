@@ -353,8 +353,8 @@ else
   echo "[eval] running evo_ape (rotation, angle_deg) ..."
   evo_ape tum "$GT_TUM" "$EST_TUM" \
     --t_max_diff 0.1 --pose_relation angle_deg \
-    2>&1 | tee "$OUTPUT_DIR/ape_rot_stats.txt" ||
-    echo "[eval] WARN: rotation APE failed"
+    2>&1 | tee "$OUTPUT_DIR/ape_rot_stats.txt"
+  [ "${PIPESTATUS[0]}" -eq 0 ] || echo "[eval] WARN: rotation APE failed"
 
   # Also draw the trajectories over the occupancy map (evo's xy plot has no map),
   # using the map emcl2 actually localized against (the mismatch map if any).
