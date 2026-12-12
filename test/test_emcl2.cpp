@@ -291,17 +291,25 @@ TEST(MclTest, resamplingResetsWeightsToUniform)
 TEST(MclTest, sensorUpdateLeavesUniformWeightsAfterResampling)
 {
   const int n = 20;
-  auto pf = makePf(n, emcl2::Pose(0.5, 0.5, 0.0));
+  auto om = std::make_shared<emcl2::OdomModel>(0.1, 0.1, 0.1, 0.1);
+  // No expansion reset: the weights only change through the likelihood and resampling.
+  emcl2::ExpResetMcl2 pf(
+    emcl2::Pose(0.5, 2.0, 0.0), n, makeScan(), om, makeWallGrid(), 0.0, 0.05, 0.2, 0.5, 0.1,
+    false, false);
+  // Spread the particles in front of the wall at x = 1.0 [m] so that the likelihoods differ.
+  for (int i = 0; i < n; i++) {
+    pf.particles_[i].p_.x_ = 0.3 + 0.015 * i;
+  }
   auto msg = std::make_shared<sensor_msgs::msg::LaserScan>();
   msg->angle_min = -0.2;
   msg->angle_max = 0.2;
   msg->angle_increment = 0.01;
-  msg->ranges.assign(41, 3.0);
-  pf->setScan(msg);
+  msg->ranges.assign(41, 0.5);
+  pf.setScan(msg);
 
-  pf->sensorUpdate(0.5, 0.5, 0.0, false);
+  pf.sensorUpdate(0.0, 0.0, 0.0, false);
 
-  for (const auto & p : pf->particles_) {
+  for (const auto & p : pf.particles_) {
     EXPECT_NEAR(p.w_, 1.0 / n, 1e-12);
   }
 }
@@ -439,5 +447,23 @@ TEST(ParticleTest, bothScanOrdersSampleTheSameBeams)
   emcl2::Particle p(0.5, 2.0, 0.0, 1.0);
   for (int n = 0; n < 64; n++) {
     EXPECT_TRUE(p.wallConflict(map.get(), scan, 0.3, false));
+  }
+}
+
+TEST(ParticleTest, sensorResetKeepsHeadingNormalized)
+{
+  auto pf = makePf(1, emcl2::Pose(0.5, 2.0, 0.0));  // fills the shared sin/cos tables
+  auto map = makeWallGrid();
+  auto scan = makeScanThroughWall(1);
+  // The sensor reset rotates the particle by a small angle of either sign, so
+  // start at both ends of the range to cross +pi and -pi.
+  for (double t : {M_PI, -M_PI}) {
+    for (int n = 0; n < 16; n++) {
+      // Facing the wall from the other side (heading +-pi).
+      emcl2::Particle p(1.5, 2.0, t, 1.0);
+      EXPECT_TRUE(p.wallConflict(map.get(), scan, 0.3, true)) << "t " << t;
+      EXPECT_GE(p.p_.t_, -M_PI) << "t " << t;
+      EXPECT_LE(p.p_.t_, M_PI) << "t " << t;
+    }
   }
 }
