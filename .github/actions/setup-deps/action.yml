@@ -1,0 +1,72 @@
+# Installs the build dependencies of emcl2 inside the osrf/ros:jazzy-desktop-full
+# container, with the apt packages cached between runs.
+#
+# Cache key: apt-<profile>-v1-<ros-$ROS_DISTRO-rclcpp version>-<ISO week>-<hash of
+# package.xml and this file>. The rclcpp version tracks the ROS sync baked into
+# the base image, the week bounds staleness, and the hash changes whenever the
+# dependency list does. On an exact hit `apt update` is skipped entirely.
+# On a partial hit (restore-keys) the cached .deb files are reused but
+# `apt update` still runs. To force a refresh, bump `v1` in the key below.
+name: setup-deps
+description: Install rosdep (and optionally simulation) dependencies with an apt cache
+inputs:
+  profile:
+    description: "base (rosdep only) or sim (rosdep + simulation packages + evo)"
+    required: false
+    default: base
+runs:
+  using: composite
+  steps:
+    - name: Keep downloaded apt packages
+      shell: bash
+      run: |
+        rm -f /etc/apt/apt.conf.d/docker-clean
+        echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' \
+          > /etc/apt/apt.conf.d/99keep-debs
+    - name: Compute cache key parts
+      id: parts
+      shell: bash
+      run: |
+        ver=$(dpkg-query -W -f='${Version}' "ros-$ROS_DISTRO-rclcpp" | tr -c 'A-Za-z0-9._-' '_')
+        echo "rclcpp=$ver" >> "$GITHUB_OUTPUT"
+        echo "week=$(date +%G-%V)" >> "$GITHUB_OUTPUT"
+    - name: Cache apt packages
+      id: cache
+      uses: actions/cache@v4
+      with:
+        path: |
+          /var/cache/apt/archives
+          !/var/cache/apt/archives/lock
+          !/var/cache/apt/archives/partial
+          /var/lib/apt/lists
+          !/var/lib/apt/lists/lock
+          !/var/lib/apt/lists/partial
+        key: apt-${{ inputs.profile }}-v1-${{ steps.parts.outputs.rclcpp }}-${{ steps.parts.outputs.week }}-${{ hashFiles('package.xml', '.github/actions/setup-deps/action.yml') }}
+        restore-keys: |
+          apt-${{ inputs.profile }}-v1-
+    - name: Install dependencies
+      shell: bash
+      env:
+        PROFILE: ${{ inputs.profile }}
+        CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+      run: |
+        source /opt/ros/$ROS_DISTRO/setup.bash
+        install_all() {
+          rosdep install -i -y --from-path "$GITHUB_WORKSPACE" --rosdistro "$ROS_DISTRO" || return 1
+          if [ "$PROFILE" = sim ]; then
+            apt install -y \
+              ros-$ROS_DISTRO-nav2-minimal-tb3-sim \
+              ros-$ROS_DISTRO-nav2-bringup \
+              python3-pip libgl1-mesa-dri libegl-mesa0 libglx-mesa0 || return 1
+            pip3 install --break-system-packages evo || return 1
+          fi
+          return 0
+        }
+        rosdep update
+        if [ "$CACHE_HIT" = true ]; then
+          # Exact hit: the package index is already restored, skip apt update.
+          install_all || { apt update && install_all; }
+        else
+          apt update
+          install_all
+        fi

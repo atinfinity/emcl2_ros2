@@ -25,15 +25,15 @@ jobs:
     container: osrf/ros:jazzy-desktop-full
     steps:
       - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup-deps
+        with:
+          profile: base
       - name: Build
         run: |
           mkdir -p /root/ros2_ws/src
           cp -r $GITHUB_WORKSPACE /root/ros2_ws/src/emcl2_ros2
           cd /root/ros2_ws
           source /opt/ros/$ROS_DISTRO/setup.bash
-          apt update
-          rosdep update
-          rosdep install -i -y --from-path src --rosdistro $ROS_DISTRO
           colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_BENCHMARK=ON
         shell: bash
       - name: Test
@@ -59,15 +59,15 @@ jobs:
     container: osrf/ros:jazzy-desktop-full
     steps:
       - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup-deps
+        with:
+          profile: base
       - name: Build with AddressSanitizer
         run: |
           mkdir -p /root/ros2_ws/src
           cp -r $GITHUB_WORKSPACE /root/ros2_ws/src/emcl2_ros2
           cd /root/ros2_ws
           source /opt/ros/$ROS_DISTRO/setup.bash
-          apt update
-          rosdep update
-          rosdep install -i -y --from-path src --rosdistro $ROS_DISTRO
           colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Debug -DENABLE_SANITIZER=ON
         shell: bash
       - name: Leak check (gtest under ASan/LSan)
@@ -133,20 +133,15 @@ jobs:
             informational: true
     steps:
       - uses: actions/checkout@v5
-      - name: Build and install dependencies
+      - uses: ./.github/actions/setup-deps
+        with:
+          profile: sim
+      - name: Build
         run: |
           mkdir -p /root/ros2_ws/src
           cp -r $GITHUB_WORKSPACE /root/ros2_ws/src/emcl2_ros2
           cd /root/ros2_ws
           source /opt/ros/$ROS_DISTRO/setup.bash
-          apt update
-          rosdep update
-          rosdep install -i -y --from-path src --rosdistro $ROS_DISTRO
-          apt install -y \
-            ros-$ROS_DISTRO-nav2-minimal-tb3-sim \
-            ros-$ROS_DISTRO-nav2-bringup \
-            python3-pip libgl1-mesa-dri libegl-mesa0 libglx-mesa0
-          pip3 install --break-system-packages evo
           colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
         shell: bash
       - name: Run localization evaluation (headless sim + emcl2 vs ground truth)
@@ -245,20 +240,15 @@ jobs:
             params: emcl2_recovery_wrong_init.param.yaml
     steps:
       - uses: actions/checkout@v5
-      - name: Build and install dependencies
+      - uses: ./.github/actions/setup-deps
+        with:
+          profile: sim
+      - name: Build
         run: |
           mkdir -p /root/ros2_ws/src
           cp -r $GITHUB_WORKSPACE /root/ros2_ws/src/emcl2_ros2
           cd /root/ros2_ws
           source /opt/ros/$ROS_DISTRO/setup.bash
-          apt update
-          rosdep update
-          rosdep install -i -y --from-path src --rosdistro $ROS_DISTRO
-          apt install -y \
-            ros-$ROS_DISTRO-nav2-minimal-tb3-sim \
-            ros-$ROS_DISTRO-nav2-bringup \
-            python3-pip libgl1-mesa-dri libegl-mesa0 libglx-mesa0
-          pip3 install --break-system-packages evo
           colcon build --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release
         shell: bash
       - name: Run recovery scenario ${{ matrix.scenario }} (run ${{ matrix.run }})
