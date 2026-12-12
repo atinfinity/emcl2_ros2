@@ -359,7 +359,8 @@ run_attempt() {  # $1 = attempt number
     ( sleep "$KIDNAP_AT"; kidnap_robot ) &
   fi
   echo "[eval] driving fixed path (DRIVE_PATH=$DRIVE_PATH) ..."
-  ros2 run emcl2 drive_path.py "$DRIVE_PATH"
+  # Keep the true speed when the wheel radius is scaled (unset: unchanged).
+  ARC_LIN_SCALE="${ODOM_WHEEL_RADIUS_SCALE:-1.0}" ros2 run emcl2 drive_path.py "$DRIVE_PATH"
   sleep 2
   kill -INT "$log_pid" 2>/dev/null || true
   sleep 2

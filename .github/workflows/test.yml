@@ -99,11 +99,12 @@ jobs:
   # These legs use continue-on-error so they never fail the workflow.
   #
   # Degraded odometry case (informational, reported in its own table): `odom`
-  # drives the same arcs path with DiffDrive's wheel_radius scaled by 1.2
-  # (odom_wheel_radius_scale), so odometry reads about 20% too long in both
-  # translation and rotation while the true motion is unchanged. The report
-  # shows the odometry / ground-truth path-length ratio (expected 1.15-1.25;
-  # 1.0 means the scaling did not take effect) next to the APE. Random slip is
+  # drives the same arcs path with DiffDrive's wheel_radius scaled by 0.5
+  # (odom_wheel_radius_scale), so odometry reads half the true motion in both
+  # translation and rotation. The commanded speed is scaled to match, so the
+  # true speed stays 0.18 m/s. The report shows the odometry / ground-truth
+  # path-length ratio (expected 0.475-0.525; 1.0 means the scaling did not
+  # take effect) next to the APE. Random slip is
   # not modelled.
   # To add a mismatch case: add an include element (drive_path plus
   # world_add_boxes and/or map_add_obstacles) and one --mismatch argument.
@@ -128,16 +129,16 @@ jobs:
             informational: true
           - shape: odom
             drive_path: arcs
-            odom_wheel_radius_scale: "1.2"
+            odom_wheel_radius_scale: "0.5"
             informational: true
           # TEMP sweep (#88), removed before merge
-          - shape: odom_s11
+          - shape: odom_s15
             drive_path: arcs
-            odom_wheel_radius_scale: "1.1"
+            odom_wheel_radius_scale: "1.5"
             informational: true
-          - shape: odom_s13
+          - shape: odom_s067
             drive_path: arcs
-            odom_wheel_radius_scale: "1.3"
+            odom_wheel_radius_scale: "0.67"
             informational: true
     steps:
       - uses: actions/checkout@v5
@@ -227,7 +228,7 @@ jobs:
             "In-place rotation only=$GITHUB_WORKSPACE/eval/localization_eval_spin" \
             --mismatch "Unmapped slabs (world only, arcs)=$GITHUB_WORKSPACE/eval/localization_eval_unmapped" \
             --mismatch "Phantom slabs (map only, arcs)=$GITHUB_WORKSPACE/eval/localization_eval_phantom" \
-            --odom "Degraded odometry (wheel radius x1.2, arcs)=$GITHUB_WORKSPACE/eval/localization_eval_odom"
+            --odom "Degraded odometry (wheel radius x0.5, arcs)=$GITHUB_WORKSPACE/eval/localization_eval_odom"
         shell: bash
 
   # Informational: measures how well/fast emcl2 recovers a correct pose from a

@@ -37,6 +37,7 @@ trajectory is complete (or after a safety timeout), leaving the robot stopped.
 """
 
 import math
+import os
 import sys
 
 from geometry_msgs.msg import Twist
@@ -61,6 +62,9 @@ ARC_CENTER = (-2.0, 0.0)
 ARC_RADIUS = 0.40
 ARC_LAPS = 2.0
 ARC_LIN = 0.18          # m/s along the circle -> w ~= 0.45 rad/s (v = w * r)
+# ARC_LIN_SCALE (env, default 1.0) multiplies ARC_LIN. The odometry-bias eval sets it
+# to the wheel-radius scale so the true speed stays 0.18 m/s (commands are in odom units).
+ARC_LIN_SCALE = float(os.environ.get('ARC_LIN_SCALE', '1.0'))
 ARC_LOOKAHEAD = 0.35    # rad: carrot angle ahead of the robot on the circle
 
 # --- spin: pure in-place rotation at the spawn, both directions.
@@ -170,7 +174,7 @@ class DrivePath(Node):
         tx, ty = cx + ARC_RADIUS * math.cos(carrot), cy + ARC_RADIUS * math.sin(carrot)
         heading_err = wrap(math.atan2(ty - y, tx - x) - yaw)
         cmd = Twist()
-        cmd.linear.x = ARC_LIN
+        cmd.linear.x = ARC_LIN * ARC_LIN_SCALE
         cmd.angular.z = clamp(K_ANG * heading_err, -MAX_ANG, MAX_ANG)
         self.pub.publish(cmd)
 
